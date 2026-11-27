@@ -7,8 +7,9 @@ import { api, assigned, dateLabel, fileUrl, number, timeLabel } from './client.j
 import { Dialog, DialogContent } from './Dialogs.jsx'
 
 function Header({ state, path, navigate, open, loading }) {
-  const admin = state?.summary.admin
-  const member = admin || state?.summary.group
+  const summary = state?.summary
+  const hasOutings = summary?.upcoming.length || summary?.archive.length
+  const member = summary?.admin || summary?.group || hasOutings > 0
   const home = path === '/' || path.startsWith('/group/') || path === '/manage'
   return (
     <header className="topbar">
@@ -25,7 +26,7 @@ function Header({ state, path, navigate, open, loading }) {
             <Archive size={17} /> <span>الأرشيف</span>
           </a>
         </nav>}
-        {admin && !home && <button type="button" className="button primary new-outing" disabled={loading} onClick={() => open({ kind: 'outing' })}>
+        {!home && <button type="button" className="button primary new-outing" disabled={loading} onClick={() => open({ kind: 'outing' })}>
           <Plus size={18} /> طلعة جديدة
         </button>}
       </div>
@@ -181,7 +182,7 @@ const emptyArchive = 'بتظهر هنا الطلعات بعد ما يمرّ تا
 const inviteForArchive = 'افتح رابط القروب من الواتساب لتصفح الطلعات السابقة.'
 
 function ArchivePage({ summary, navigate }) {
-  const hasAccess = summary.admin || summary.group
+  const hasAccess = summary.admin || summary.group || summary.upcoming.length > 0
   return <section className="archive-page">
     <div className="page-heading"><span className="section-icon"><Archive size={23} /></span><h1>أرشيف الطلعات</h1></div>
     <ArchiveList outings={summary.archive} navigate={navigate} empty={hasAccess ? emptyArchive : inviteForArchive} />
@@ -189,14 +190,14 @@ function ArchivePage({ summary, navigate }) {
 }
 
 function HomePage({ summary, navigate, open }) {
-  const hasAccess = summary.admin || summary.group
+  const hasAccess = summary.admin || summary.group || summary.upcoming.length > 0
   const recent = summary.archive.slice(0, 5)
   return <>
     <section className="welcome-hero" aria-labelledby="welcome-title">
       <div className="welcome-content">
         <h1 id="welcome-title">حيّاكم في طلعتنا</h1>
         <p>نسّقوا طلعتكم الجاية وارجعوا لصور ومقاطع الطلعات السابقة.</p>
-        <button type="button" className="button primary welcome-create" onClick={() => open(summary.admin ? { kind: 'outing' } : { kind: 'login', createAfterLogin: true })}>
+        <button type="button" className="button primary welcome-create" onClick={() => open({ kind: 'outing' })}>
           <Plus size={19} /> إنشاء طلعة جديدة
         </button>
       </div>
@@ -319,19 +320,13 @@ export default function App() {
 
   async function submit(op, data, message) {
     const result = await api(op, {}, data)
-    if (op === 'login' && path !== '/manage') {
+    setDialog(null)
+    const destination = op === 'saveOuting' ? `/outing/${result.token}` : op === 'login' ? '/' : path
+    if (destination !== path) go(destination)
+    else if (result.outing) {
       ++requestRevision.current
-      setPage((current) => current?.path === path ? { ...current, summary: result } : current)
-      setDialog(dialog?.createAfterLogin ? { kind: 'outing' } : null)
-    } else {
-      setDialog(null)
-      const destination = op === 'saveOuting' ? `/outing/${result.token}` : op === 'login' ? '/' : path
-      if (destination !== path) go(destination)
-      else if (result.outing) {
-        ++requestRevision.current
-        setPage((current) => current?.path === path ? { ...current, event: result } : current)
-      } else await refresh()
-    }
+      setPage((current) => current?.path === path ? { ...current, event: result } : current)
+    } else await refresh()
     toast(message)
   }
 
@@ -351,8 +346,8 @@ export default function App() {
             <aside className="side-column"><AttendanceCard details={details} open={setDialog} /><AlbumCard details={details} open={setDialog} /></aside>
           </div>
         </>
-      ) : path === '/manage' && !summary.admin ? <ManagePage open={setDialog} /> : <HomePage summary={summary} navigate={navigate} open={setDialog} />}
-      {summary?.admin && <footer className="footer">
+      ) : path === '/manage' && summary.legacyLogin && !summary.admin ? <ManagePage open={setDialog} /> : <HomePage summary={summary} navigate={navigate} open={setDialog} />}
+      {summary?.groupToken && <footer className="footer">
         <button type="button" className="button text-button" onClick={() => share(`/group/${summary.groupToken}`, 'رابط القروب والأرشيف')}><Link2 size={17} /> نسخ رابط القروب والأرشيف</button>
         {summary.demo && <span>معاينة · بيانات تجريبية</span>}
       </footer>}

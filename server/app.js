@@ -1,4 +1,4 @@
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { day, token } from './database.js'
 import { createStorage, mediaTypes } from './storage.js'
 
@@ -67,29 +67,29 @@ const outingFields = 'token, title, date::text AS date, to_char(time, \'HH24:MI\
 
 async function findOuting(db, outingToken) {
   if (!tokenPattern.test(outingToken)) throw missing()
-  const { rows: [outing] } = await db.query(`SELECT ${outingFields}, map_url FROM outings WHERE token = $1`, [outingToken])
+  const { rows: [outing] } = await db.query(`SELECT ${outingFields}, map_url, owner_visitor FROM outings WHERE token = $1`, [outingToken])
   if (!outing) throw missing()
   return { ...outing, past: outing.date < day() }
 }
 
 async function summary(db, context) {
-  const { admin, group, local } = context
-  const result = { admin, group, demo: local, today: day(), upcoming: [], archive: [] }
-  if (!admin && !group) return result
-
+  const { admin, group, local, visitor, legacyLogin, groupToken } = context
+  const today = day()
   const { rows } = await db.query(`
     SELECT ${outingFields},
       (SELECT count(*)::int FROM attendance WHERE outing_token = outings.token AND status = 'yes') AS attendees,
       (SELECT count(*)::int FROM media WHERE outing_token = outings.token AND ready) AS photos
-    FROM outings ORDER BY date, time, created_at
-  `)
-  result.upcoming = rows.filter((outing) => outing.date >= result.today)
-  result.archive = rows.filter((outing) => outing.date < result.today).reverse()
-  if (admin) result.groupToken = context.groupToken
-  return result
+    FROM outings WHERE $1::boolean OR owner_visitor = $2 ORDER BY date, time, created_at
+  `, [admin || group, visitor])
+  return {
+    admin, group, demo: local, today, legacyLogin,
+    upcoming: rows.filter((outing) => outing.date >= today),
+    archive: rows.filter((outing) => outing.date < today).reverse(),
+    groupToken: admin || group ? groupToken : undefined,
+  }
 }
 
-async function detail(db, outing, visitor, admin, group) {
+async function detail(db, { owner_visitor: _owner, ...outing }, visitor, admin, group) {
   const { rows: items } = await db.query(`
     SELECT items.id, items.title, items.kind, items.quantity,
       COALESCE(json_agg(json_build_object('id', assignments.id, 'name', assignments.name,
@@ -107,20 +107,26 @@ async function detail(db, outing, visitor, admin, group) {
   return { outing, items, media, attendance, admin, group }
 }
 
-async function saveOuting(db, data) {
+async function saveOuting(db, data, { visitor, admin, group }) {
+  const existing = data.outing ? await findOuting(db, data.outing) : null
+  if (existing && !admin && existing.owner_visitor !== visitor) throw forbidden()
+
   const values = [string(data.title, 90), dateInput(data.date), timeInput(data.time), string(data.location, 140), string(data.notes ?? '', 500, false)]
   const mapUrl = data.map_url === undefined ? null : googleMapsUrl(data.map_url)
-  if (data.outing) {
-    const outing = await findOuting(db, data.outing)
-    await db.query('UPDATE outings SET title=$1, date=$2, time=$3, location=$4, notes=$5, map_url=COALESCE($6, map_url) WHERE token=$7', [...values, mapUrl, outing.token])
-    return { token: outing.token }
+  if (existing) {
+    await db.query('UPDATE outings SET title=$1, date=$2, time=$3, location=$4, notes=$5, map_url=COALESCE($6, map_url) WHERE token=$7', [...values, mapUrl, existing.token])
+    return { token: existing.token }
   }
 
   const outingToken = token()
   await db.transaction(async (tx) => {
-    await tx.query('INSERT INTO outings (title, date, time, location, notes, map_url, token) VALUES ($1, $2, $3, $4, $5, $6, $7)', [...values, mapUrl ?? '', outingToken])
+    await tx.query(`UPDATE gathering SET owner_visitor = $1
+      WHERE id = 1 AND owner_visitor IS NULL AND NOT EXISTS (SELECT 1 FROM outings)`, [visitor])
+    await tx.query('INSERT INTO outings (title, date, time, location, notes, map_url, token, owner_visitor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+      [...values, mapUrl ?? '', outingToken, visitor])
     if (data.copyFrom) {
       const source = await findOuting(tx, data.copyFrom)
+      if (!admin && !group && source.owner_visitor !== visitor) throw forbidden()
       const { rows } = await tx.query('SELECT title, kind, quantity FROM items WHERE outing_token = $1 ORDER BY sort_order', [source.token])
       for (const item of rows) {
         await tx.query('INSERT INTO items (id, outing_token, title, kind, quantity) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), outingToken, item.title, item.kind, item.quantity])
@@ -157,7 +163,8 @@ async function saveItem(db, outing, data) {
 }
 
 async function setAssignment(db, outing, data, visitor, admin) {
-  const managed = admin && data.managed === true
+  const managed = data.managed === true
+  if (managed && !admin) throw forbidden()
   if (outing.past && !managed) throw new HttpError(409, 'انتهت هذه الطلعة. تقدر ترجع للقائمة والألبوم.')
   const quantity = integer(data.quantity, 0, 99)
   const name = quantity ? string(data.name, 60) : ''
@@ -188,7 +195,7 @@ async function findMedia(db, outing, id) {
 
 const cookieMaxAge = 60 * 60 * 24 * 365
 
-export function createApp({ db, local = false, adminKey = 'local-demo', mediaRoot, blobToken }) {
+export function createApp({ db, local = false, legacyKey = local ? 'local-demo' : '', mediaRoot, blobToken }) {
   const storage = createStorage({ mediaRoot, blobToken })
   let connected
   const connect = () => {
@@ -198,9 +205,10 @@ export function createApp({ db, local = false, adminKey = 'local-demo', mediaRoo
     })
     return connected
   }
-  const signature = (value) => createHmac('sha256', adminKey).update(value).digest('hex')
-  const adminCookie = signature('organizer')
-  const equal = (left, right) => timingSafeEqual(Buffer.from(signature(left), 'hex'), Buffer.from(signature(right), 'hex'))
+  const legacyLogin = legacyKey.length >= 24
+  const adminCookie = local || legacyLogin ? createHmac('sha256', legacyKey).update('organizer').digest('hex') : ''
+  const digest = (value) => createHash('sha256').update(value).digest()
+  const equal = (left, right) => timingSafeEqual(digest(left), digest(right))
 
   return async function handle(request) {
     const headers = new Headers({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' })
@@ -217,9 +225,10 @@ export function createApp({ db, local = false, adminKey = 'local-demo', mediaRoo
       const origin = request.headers.get('origin')
       if (request.method !== 'GET' && origin && origin !== url.origin) throw forbidden()
       const database = await connect()
-      const { rows: [{ token: groupToken }] } = await database.query('SELECT token FROM gathering WHERE id = 1')
-      let admin = equal(cookies.get('gathering_admin') || '', adminCookie)
-      let group = equal(cookies.get('gathering_group') || '', groupToken)
+      const { rows: [{ token: groupToken, owner_visitor: groupOwner }] } = await database.query('SELECT token, owner_visitor FROM gathering WHERE id = 1')
+      let admin = Boolean(adminCookie) && equal(cookies.get('gathering_admin') || '', adminCookie)
+      let group = groupOwner === visitor || equal(cookies.get('gathering_group') || '', groupToken)
+      const getSummary = () => summary(database, { admin, group, local, groupToken, visitor, legacyLogin })
 
       if (request.method === 'GET' && op === 'bootstrap') {
         const invite = url.searchParams.get('group')
@@ -232,12 +241,12 @@ export function createApp({ db, local = false, adminKey = 'local-demo', mediaRoo
           admin = true
           setCookie('gathering_admin', adminCookie)
         }
-        return json(await summary(database, { admin, group, local, groupToken }))
+        return json(await getSummary())
       }
 
       if (request.method === 'GET' && op === 'outing') {
         const outing = await findOuting(database, url.searchParams.get('outing'))
-        return json(await detail(database, outing, visitor, admin, group))
+        return json(await detail(database, outing, visitor, admin || outing.owner_visitor === visitor, group))
       }
 
       if ((request.method === 'GET' && op === 'file') || (local && request.method === 'PUT' && op === 'uploadFile')) {
@@ -262,16 +271,17 @@ export function createApp({ db, local = false, adminKey = 'local-demo', mediaRoo
       if (!data || typeof data !== 'object') throw invalid()
 
       if (op === 'login') {
-        if (!equal(string(data.key, 256), adminKey)) throw forbidden()
+        if (!legacyLogin || !equal(string(data.key, 256), legacyKey)) throw forbidden()
+        admin = true
         setCookie('gathering_admin', adminCookie)
-        return json(await summary(database, { admin: true, group, local, groupToken }))
+        return json(await getSummary())
       }
       if (op === 'saveOuting') {
-        if (!admin) throw forbidden()
-        return json(await saveOuting(database, data))
+        return json(await saveOuting(database, data, { visitor, admin, group }))
       }
 
       const outing = await findOuting(database, data.outing)
+      const canManage = admin || outing.owner_visitor === visitor
       switch (op) {
         case 'attendance': {
           if (outing.past) throw new HttpError(409, 'انتهت هذه الطلعة.')
@@ -282,15 +292,15 @@ export function createApp({ db, local = false, adminKey = 'local-demo', mediaRoo
           break
         }
         case 'saveItem':
-          if (!admin) throw forbidden()
+          if (!canManage) throw forbidden()
           await saveItem(database, outing, data)
           break
         case 'removeItem':
-          if (!admin) throw forbidden()
+          if (!canManage) throw forbidden()
           await database.query('DELETE FROM items WHERE outing_token = $1 AND id = $2', [outing.token, data.id])
           break
         case 'assignment':
-          await setAssignment(database, outing, data, visitor, admin)
+          await setAssignment(database, outing, data, visitor, canManage)
           break
         case 'prepareUpload': {
           if (!local && !blobToken) throw new HttpError(503, 'تخزين الصور والمقاطع يحتاج إعداد من المنظّم.')
@@ -320,7 +330,7 @@ export function createApp({ db, local = false, adminKey = 'local-demo', mediaRoo
         default:
           throw missing()
       }
-      return json(await detail(database, outing, visitor, admin, group))
+      return json(await detail(database, outing, visitor, canManage, group))
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status)
       console.error('Gathering request failed', op, error.code || error.name)

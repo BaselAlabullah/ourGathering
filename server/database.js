@@ -6,6 +6,7 @@ const schema = `
     id integer PRIMARY KEY CHECK (id = 1),
     token text NOT NULL
   );
+  ALTER TABLE gathering ADD COLUMN IF NOT EXISTS owner_visitor text;
   CREATE TABLE IF NOT EXISTS outings (
     token text PRIMARY KEY,
     title text NOT NULL,
@@ -16,6 +17,7 @@ const schema = `
     created_at timestamptz NOT NULL DEFAULT now()
   );
   ALTER TABLE outings ADD COLUMN IF NOT EXISTS map_url text NOT NULL DEFAULT '';
+  ALTER TABLE outings ADD COLUMN IF NOT EXISTS owner_visitor text;
   CREATE TABLE IF NOT EXISTS items (
     id text PRIMARY KEY,
     outing_token text NOT NULL REFERENCES outings(token) ON DELETE CASCADE,
@@ -51,6 +53,7 @@ const schema = `
   );
   CREATE INDEX IF NOT EXISTS items_outing_idx ON items (outing_token);
   CREATE INDEX IF NOT EXISTS media_outing_idx ON media (outing_token);
+  CREATE INDEX IF NOT EXISTS outings_owner_idx ON outings (owner_visitor);
 `
 
 export const token = () => randomBytes(24).toString('hex')
