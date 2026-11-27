@@ -105,17 +105,43 @@ function ItemForm({ item, itemKind, outing, submit }) {
   </Form>
 }
 
-function ClaimForm({ item, assignment, outing, managed, name, submit, open }) {
+function AssignmentNameField({ label, defaultName, confirmedNames }) {
+  const [names] = useState(confirmedNames)
+  const listed = names.includes(defaultName)
+  const [choice, setChoice] = useState(() => {
+    if (listed) return `attendee:${defaultName}`
+    return defaultName ? 'manual' : ''
+  })
+  const [manualName, setManualName] = useState(listed ? '' : defaultName)
+  const manual = !names.length || choice === 'manual'
+
+  return <>
+    {names.length > 0 && <label>{label}
+      <select value={choice} onChange={(event) => setChoice(event.target.value)} required>
+        <option value="" disabled>اختر من الحضور</option>
+        {names.map((name) => <option key={name} value={`attendee:${name}`}>{name}</option>)}
+        <option value="manual">اكتب اسمًا آخر</option>
+      </select>
+    </label>}
+    {manual ? <label>{names.length ? 'الاسم' : label}
+      <input name="name" maxLength="60" value={manualName} onChange={(event) => setManualName(event.target.value)} autoComplete="name" required />
+    </label> : <input type="hidden" name="name" value={choice.slice('attendee:'.length)} />}
+  </>
+}
+
+function ClaimForm({ item, assignment, outing, managed, attendance, submit, open }) {
   const max = item.quantity - assigned(item) + (assignment?.quantity || 0)
   const payload = { outing, item: item.id, assignment: assignment?.id, managed }
   const noun = item.kind === 'role' ? 'الدور' : 'الغرض'
   const title = managed ? `توزيع ${noun}` : assignment ? 'تعديل التكفّل' : `التكفّل ب${noun}`
-  const suggestedName = !managed && !item.assignments.some((entry) => entry.mine && entry.name === name) ? name : ''
+  const myName = attendance.find((entry) => entry.mine)?.name || ''
+  const suggestedName = !managed && !item.assignments.some((entry) => entry.mine && entry.name === myName) ? myName : ''
+  const confirmedNames = [...new Set(attendance.filter((entry) => entry.status === 'yes').map((entry) => entry.name))]
   return <Form title={title} button={assignment || managed ? 'حفظ التوزيع' : 'تأكيد التكفّل'} action={(fields) => submit('assignment', {
     ...payload, name: fields.get('name'), quantity: item.quantity > 1 ? parseQuantity(fields.get('quantity'), 1, max) : 1,
   }, 'تم حفظ التوزيع')}>
     <p className="form-description">{item.title}{item.quantity > 1 && ` · المتاح لك ${number(max)}`}</p>
-    <label>{managed ? 'اسم المسؤول' : 'اسمك'}<input name="name" maxLength="60" defaultValue={assignment?.name || suggestedName} autoComplete="name" required /></label>
+    <AssignmentNameField label={managed ? 'اسم المسؤول' : 'اسمك'} defaultName={assignment?.name || suggestedName} confirmedNames={confirmedNames} />
     {item.quantity > 1 && <QuantityField label="الكمية" value={assignment?.quantity} />}
     {assignment && <button type="button" className="button text-button destructive" onClick={() => open({ kind: 'removeClaim', payload })}><Trash2 size={16} /> إلغاء التكفّل</button>}
   </Form>
@@ -224,7 +250,7 @@ export function DialogContent({ dialog, details, summary, submit, open, done }) 
     case 'item': return <ItemForm item={item} itemKind={dialog.itemKind} outing={outing} submit={submit} />
     case 'itemMenu': return <ItemMenu item={item} open={open} />
     case 'claim':
-    case 'managedClaim': return <ClaimForm item={item} assignment={assignment} outing={outing} managed={kind === 'managedClaim'} name={details.attendance.find((entry) => entry.mine)?.name} submit={submit} open={open} />
+    case 'managedClaim': return <ClaimForm item={item} assignment={assignment} outing={outing} managed={kind === 'managedClaim'} attendance={details.attendance} submit={submit} open={open} />
     case 'removeClaim': return <Form danger title="إلغاء التكفّل" button="تأكيد الإلغاء" action={() => submit('assignment', { ...payload, quantity: 0 }, 'تم إلغاء التكفّل')}>
       <p className="form-description">ترجع الكمية للقائمة وتكون متاحة للتكفّل.</p>
     </Form>
