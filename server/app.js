@@ -192,7 +192,6 @@ async function saveItem(db, outing, data) {
 async function setAssignment(db, outing, data, visitor, admin) {
   const managed = data.managed === true
   if (managed && !admin) throw forbidden()
-  if (outing.past && !managed) throw new HttpError(409, 'انتهت هذه الطلعة. تقدر ترجع للقائمة والألبوم.')
   const quantity = integer(data.quantity, 0, 99)
   const name = quantity ? string(data.name, 60) : ''
 

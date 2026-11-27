@@ -58,7 +58,7 @@ function OutingHeader({ details, open, share }) {
   )
 }
 
-function ItemRow({ item, admin, past, open }) {
+function ItemRow({ item, admin, open }) {
   const remaining = item.quantity - assigned(item)
   const full = remaining === 0
   const priority = itemPriorities[item.priority]
@@ -76,7 +76,7 @@ function ItemRow({ item, admin, past, open }) {
           {item.assignments.map((assignment) => {
             const { id, name, quantity, mine } = assignment
             const label = item.quantity > 1 ? `${name} (${number(quantity)})` : name
-            return mine && !past ? <button key={id} type="button" className="assignment-name assignment-edit"
+            return mine ? <button key={id} type="button" className="assignment-name assignment-edit"
               aria-label={`تعديل تكفّل ${name}`} onClick={() => open({ kind: 'claim', item, assignment })}>
               {label}<Pencil size={12} />
             </button> : <span key={id} className="assignment-name">{label}</span>
@@ -86,7 +86,7 @@ function ItemRow({ item, admin, past, open }) {
       </div>
       <div className="item-actions">
         {item.quantity > 1 && <span className={`quantity ${full ? 'done' : ''}`}>{full ? `${number(item.quantity)} من ${number(item.quantity)}` : `باقي ${number(remaining)}`}</span>}
-        {!past && !full && <button type="button" className="button claim" onClick={() => open({ kind: 'claim', item })}>
+        {!full && <button type="button" className="button claim" onClick={() => open({ kind: 'claim', item })}>
           <Plus size={15} /> <span>أتكفّل</span>
         </button>}
         {full && <span className="item-complete">مكتمل</span>}
@@ -98,7 +98,7 @@ function ItemRow({ item, admin, past, open }) {
 
 function Checklist({ details, open }) {
   const [filter, setFilter] = useState('all')
-  const { items, admin, outing } = details
+  const { items, admin } = details
   const complete = items.filter((item) => assigned(item) === item.quantity).length
   const filters = [['all', 'كل الأغراض', items.length], ['remaining', 'المتبقي', items.length - complete], ['mine', 'عليّ', items.filter((item) => item.assignments.some((assignment) => assignment.mine)).length]]
   const visible = items.filter((item) => filter === 'all' || (filter === 'remaining' ? assigned(item) < item.quantity : item.assignments.some((assignment) => assignment.mine)))
@@ -108,7 +108,7 @@ function Checklist({ details, open }) {
       <div className="panel-heading">
         <div className="heading-with-icon">
           <span className="section-icon"><ClipboardList size={21} /></span>
-          <div><h2 id="list-title">قائمة الطلعة</h2><p>{number(complete)} من {number(items.length)} بنود مكتملة</p></div>
+          <div><h2 id="list-title">قائمة الطلعة</h2><p>{number(complete)} من {number(items.length)} أغراض مكتملة</p></div>
         </div>
         {admin && <button className="button outline compact" type="button" onClick={() => open({ kind: 'item' })}><Plus size={16} /> إضافة غرض</button>}
       </div>
@@ -125,7 +125,7 @@ function Checklist({ details, open }) {
             <h3><Icon size={16} />{label}</h3>
             {canAddRole && <button className="button text-button role-add" type="button" onClick={() => open({ kind: 'item', itemKind: 'role' })}><Plus size={15} /> إضافة دور</button>}
           </div>
-          {rows.length > 0 && <ul className="item-list">{rows.map((item) => <ItemRow key={item.id} item={item} admin={admin} past={outing.past} open={open} />)}</ul>}
+          {rows.length > 0 && <ul className="item-list">{rows.map((item) => <ItemRow key={item.id} item={item} admin={admin} open={open} />)}</ul>}
         </section>
       })}
       {!visible.length && <div className="empty-inline"><ListChecks size={24} />
