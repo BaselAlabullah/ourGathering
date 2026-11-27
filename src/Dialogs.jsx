@@ -1,0 +1,210 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { ArrowDownToLine, Check, ImagePlus, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react'
+import { assigned, dateLabel, fileUrl, number, upload } from './client.js'
+
+export function Dialog({ children, close }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    const dialog = ref.current
+    dialog.showModal()
+    return () => { if (dialog.open) dialog.close() }
+  }, [])
+  return <dialog className="dialog" ref={ref} aria-labelledby="dialog-title" onCancel={(event) => { event.preventDefault(); close() }} onClick={(event) => { if (event.target === ref.current) close() }}>
+    <div className="dialog-inner">
+      <button type="button" className="icon-button dialog-close" aria-label="إغلاق" onClick={close}><X size={20} /></button>
+      {children}
+    </div>
+  </dialog>
+}
+
+function Form({ title, button = 'حفظ', action, children, danger }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function submit(event) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    setError('')
+    setBusy(true)
+    try { await action(fields) }
+    catch (problem) { setError(problem.message) }
+    finally { setBusy(false) }
+  }
+  return <form className="form" onSubmit={submit}>
+    <h2 id="dialog-title">{title}</h2>
+    {children}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <button className={`button ${danger ? 'danger' : 'primary'} form-submit`} type="submit" disabled={busy}>{busy ? 'جاري الحفظ…' : button}</button>
+  </form>
+}
+
+function OutingForm({ value, summary, submit }) {
+  const templates = [...summary.archive, ...summary.upcoming]
+  return <Form title={value ? 'تعديل الطلعة' : 'طلعة جديدة'} button={value ? 'حفظ التعديل' : 'إنشاء الطلعة'} action={(fields) => submit('saveOuting', {
+    ...Object.fromEntries(fields), outing: value?.token,
+  }, value ? 'تم تعديل الطلعة' : 'تم إنشاء الطلعة')}>
+    <label>اسم الطلعة<input name="title" maxLength="90" defaultValue={value?.title} placeholder="مثل طلعة الخميس" required /></label>
+    <div className="form-row">
+      <label>التاريخ<input name="date" type="date" defaultValue={value?.date || summary.today} required /></label>
+      <label>الوقت<input name="time" type="time" defaultValue={value?.time || '17:00'} required /></label>
+    </div>
+    <label>المكان<input name="location" maxLength="140" defaultValue={value?.location} required /></label>
+    <label>رابط خرائط Google <small>اختياري</small>
+      <input name="map_url" type="url" dir="ltr" maxLength="2048" autoComplete="off" defaultValue={value?.map_url} placeholder="https://maps.app.goo.gl/…" />
+    </label>
+    <label>ملاحظات <small>اختياري</small><textarea name="notes" rows="2" maxLength="500" defaultValue={value?.notes} /></label>
+    {!value && templates.length > 0 && <label>نسخ قائمة المستلزمات والأدوار<select name="copyFrom" defaultValue="">
+      <option value="">ابدأ بقائمة جديدة</option>
+      {templates.map((entry) => <option value={entry.token} key={entry.token}>{entry.title} · {dateLabel(entry.date)}</option>)}
+    </select></label>}
+  </Form>
+}
+
+function AttendanceForm({ value, outing, submit }) {
+  const [status, setStatus] = useState(value?.status || 'yes')
+  return <Form title="تأكيد الحضور" button="حفظ الرد" action={(fields) => submit('attendance', { outing, name: fields.get('name'), status }, 'تم حفظ ردّك')}>
+    <label>اسمك<input name="name" defaultValue={value?.name} autoComplete="name" maxLength="60" required /></label>
+    <fieldset className="choices"><legend>بتحضر الطلعة؟</legend>
+      <label><input type="radio" name="status" value="yes" checked={status === 'yes'} onChange={() => setStatus('yes')} /><span><Check size={18} /> بحضر</span></label>
+      <label><input type="radio" name="status" value="no" checked={status === 'no'} onChange={() => setStatus('no')} /><span><X size={18} /> ما أقدر</span></label>
+    </fieldset>
+  </Form>
+}
+
+function ItemForm({ item, outing, submit }) {
+  return <Form title={item ? 'تعديل البند' : 'إضافة بند'} button={item ? 'حفظ التعديل' : 'إضافة البند'} action={(fields) => submit('saveItem', {
+    id: item?.id, outing, title: fields.get('title'), kind: fields.get('kind'), quantity: Number(fields.get('quantity')),
+  }, item ? 'تم تعديل البند' : 'تمت إضافة البند')}>
+    <label>اسم البند<input name="title" maxLength="90" defaultValue={item?.title} required /></label>
+    <div className="form-row">
+      <label>النوع<select name="kind" defaultValue={item?.kind || 'supply'}><option value="supply">مستلزم</option><option value="role">دور</option></select></label>
+      <label>الكمية المطلوبة<input name="quantity" type="number" min={Math.max(1, item ? assigned(item) : 1)} max="99" defaultValue={item?.quantity || 1} required /></label>
+    </div>
+  </Form>
+}
+
+function ClaimForm({ item, assignment, outing, managed, name, submit, open }) {
+  const max = item.quantity - assigned(item) + (assignment?.quantity || 0)
+  const payload = { outing, item: item.id, assignment: assignment?.id, managed }
+  const title = managed ? 'توزيع البند' : assignment ? 'تعديل التكفّل' : 'التكفّل بالبند'
+  return <Form title={title} button={assignment || managed ? 'حفظ التوزيع' : 'تأكيد التكفّل'} action={(fields) => submit('assignment', {
+    ...payload, name: fields.get('name'), quantity: Number(fields.get('quantity') ?? 1),
+  }, 'تم حفظ التوزيع')}>
+    <p className="form-description">{item.title}{item.quantity > 1 && ` · المتاح لك ${number(max)}`}</p>
+    <label>{managed ? 'اسم المسؤول' : 'اسمك'}<input name="name" maxLength="60" defaultValue={assignment?.name || (managed ? '' : name)} autoComplete="name" required /></label>
+    {item.quantity > 1 && <label>الكمية<input name="quantity" type="number" min="1" max={max} defaultValue={assignment?.quantity || 1} required /></label>}
+    {assignment && <button type="button" className="button text-button destructive" onClick={() => open({ kind: 'removeClaim', payload })}><Trash2 size={16} /> إلغاء التكفّل</button>}
+  </Form>
+}
+
+function ItemMenu({ item, open }) {
+  return <section className="form">
+    <h2 id="dialog-title">{item.title}</h2>
+    <div className="dialog-list">
+      <button type="button" className="button outline" onClick={() => open({ kind: 'item', item })}><Pencil size={16} /> تعديل البند</button>
+      {assigned(item) < item.quantity && <button type="button" className="button outline" onClick={() => open({ kind: 'managedClaim', item })}><Plus size={17} /> تعيين مسؤول</button>}
+      {item.assignments.map((assignment) => <button key={assignment.id} type="button" className="button outline" onClick={() => open({ kind: 'managedClaim', item, assignment })}>
+        <UserRound size={16} /> {assignment.name}{item.quantity > 1 && ` (${number(assignment.quantity)})`} <Pencil size={14} className="list-tail" />
+      </button>)}
+      <button type="button" className="button text-button destructive" onClick={() => open({ kind: 'removeItem', item })}><Trash2 size={16} /> حذف البند</button>
+    </div>
+  </section>
+}
+
+function Attendees({ details }) {
+  const coming = details.attendance.filter((entry) => entry.status === 'yes')
+  const absent = details.attendance.filter((entry) => entry.status === 'no')
+  return <section className="form">
+    <h2 id="dialog-title">الحضور</h2>
+    <h3>أكدوا الحضور <span>{number(coming.length)}</span></h3>
+    {coming.length ? <ul className="name-list">{coming.map((entry, index) => <li key={index}><UserRound size={16} /> {entry.name}</li>)}</ul> : <p className="form-description">ما أحد أكّد حضوره إلى الآن.</p>}
+    {details.admin && absent.length > 0 && <><h3>اعتذروا <span>{number(absent.length)}</span></h3><ul className="name-list">
+      {absent.map((entry, index) => <li key={index}><UserRound size={16} /> {entry.name}</li>)}
+    </ul></>}
+  </section>
+}
+
+function UploadForm({ outing, done }) {
+  const [files, setFiles] = useState([])
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState('')
+  const input = useRef(null)
+  async function handle(event) {
+    event.preventDefault()
+    if (!files.length) return
+    setBusy(true)
+    setError('')
+    let completed = 0
+    try {
+      for (const file of files) {
+        setStatus(`جاري رفع ${number(completed + 1)} من ${number(files.length)}…`)
+        await upload(outing, file)
+        completed++
+      }
+      await done('تمت إضافة الملفات للألبوم')
+    } catch (problem) {
+      setFiles(files.slice(completed))
+      setError(completed ? `تم رفع ${number(completed)}. ${problem.message}` : problem.message)
+    } finally {
+      setBusy(false)
+      setStatus('')
+    }
+  }
+  return <form className="form" onSubmit={handle}>
+    <h2 id="dialog-title">إضافة صور أو مقاطع</h2>
+    <p className="form-description">حتى ١٥ ميغابايت للصورة، و٨٠ ميغابايت للمقطع.</p>
+    <input ref={input} type="file" className="visually-hidden" tabIndex="-1" multiple aria-label="ملفات الألبوم"
+      accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime"
+      onChange={(event) => {
+        setFiles(Array.from(event.target.files, (file) => ({ id: crypto.randomUUID(), file })))
+        event.target.value = ''
+      }} />
+    <button type="button" className="button outline file-picker" onClick={() => input.current.click()} disabled={busy}><ImagePlus size={21} /> اختيار الملفات</button>
+    {files.length > 0 && <ul className="file-list">{files.map(({ id, file }) => <li key={id}><bdi>{file.name}</bdi></li>)}</ul>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <button className="button primary form-submit" type="submit" disabled={!files.length || busy}>{busy ? status || 'جاري الرفع…' : 'رفع الملفات'}</button>
+  </form>
+}
+
+function Gallery({ details, selected }) {
+  const [selection, setSelection] = useState(selected || details.media[0]?.id)
+  const current = details.media.find((file) => file.id === selection)
+  return <section className="form">
+    <h2 id="dialog-title">ألبوم الطلعة</h2>
+    {current && <div className="gallery-preview">
+      {current.mime.startsWith('video/') ? <video key={current.id} src={fileUrl(details.outing.token, current.id)} controls playsInline preload="metadata" /> :
+        <img src={fileUrl(details.outing.token, current.id)} alt={current.filename} />}
+      <a href={fileUrl(details.outing.token, current.id)} target="_blank" rel="noreferrer" className="button text-button"><ArrowDownToLine size={16} /> فتح الملف</a>
+    </div>}
+    {details.media.length > 1 && <div className="file-switcher">{details.media.map((file, index) => <button key={file.id} type="button" className="button outline" aria-pressed={file.id === selection} onClick={() => setSelection(file.id)}>
+      {file.mime.startsWith('video/') ? 'مقطع' : 'صورة'} {number(index + 1)}
+    </button>)}</div>}
+  </section>
+}
+
+export function DialogContent({ dialog, details, summary, submit, open, done }) {
+  const outing = details?.outing.token
+  const { kind, value, item, assignment, payload } = dialog
+  switch (kind) {
+    case 'outing': return <OutingForm value={value} summary={summary} submit={submit} />
+    case 'login': return <Form title="دخول المنظّم" button="دخول" action={(fields) => submit('login', { key: fields.get('key') }, 'تم فتح الإدارة')}>
+      <label>مفتاح الإدارة<input type="password" name="key" autoComplete="current-password" required /></label>
+    </Form>
+    case 'attendance': return <AttendanceForm value={value} outing={outing} submit={submit} />
+    case 'attendees': return <Attendees details={details} />
+    case 'item': return <ItemForm item={item} outing={outing} submit={submit} />
+    case 'itemMenu': return <ItemMenu item={item} open={open} />
+    case 'claim':
+    case 'managedClaim': return <ClaimForm item={item} assignment={assignment} outing={outing} managed={kind === 'managedClaim'} name={details.attendance.find((entry) => entry.mine)?.name} submit={submit} open={open} />
+    case 'removeClaim': return <Form danger title="إلغاء التكفّل" button="تأكيد الإلغاء" action={() => submit('assignment', { ...payload, quantity: 0 }, 'تم إلغاء التكفّل')}>
+      <p className="form-description">ترجع الكمية لقائمة البنود المتبقية.</p>
+    </Form>
+    case 'removeItem': return <Form danger title="حذف البند" button="حذف البند" action={() => submit('removeItem', { id: item.id, outing }, 'تم حذف البند')}>
+      <p className="form-description">ينحذف «{item.title}» وأي تكفّل مسجّل عليه من القائمة.</p>
+    </Form>
+    case 'share': return <section className="form"><h2 id="dialog-title">{dialog.title}</h2><label>انسخ الرابط وشاركه<input dir="ltr" value={dialog.link} readOnly onFocus={(event) => event.target.select()} /></label></section>
+    case 'upload': return <UploadForm outing={outing} done={done} />
+    case 'gallery': return <Gallery details={details} selected={dialog.selected} />
+    default: return null
+  }
+}
