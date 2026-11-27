@@ -70,7 +70,7 @@ function AttendanceForm({ value, outing, submit }) {
   </Form>
 }
 
-function QuantityField({ label, value = 1 }) {
+function QuantityField({ label, value = '' }) {
   return <label>{label}<input name="quantity" type="text" inputMode="numeric" pattern="[0-9٠-٩۰-۹]{1,2}"
     maxLength="2" autoComplete="off" defaultValue={value} required /></label>
 }
