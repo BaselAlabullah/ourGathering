@@ -181,9 +181,9 @@ progress::-moz-progress-bar { border-radius: 12px; background: var(--accent); }
 .attendance-button, .upload-button { inline-size: 100%; }
 .album-empty { padding: 13px 0 16px; color: var(--muted); font-size: 14px; }
 .thumbnails { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-block: 13px 5px; }
-.thumbnails button { overflow: hidden; background: var(--surface-muted); padding: 0; border: 1px solid var(--border); border-radius: 8px; aspect-ratio: 5 / 3; }
-.thumbnails button img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
-.thumbnails button span { display: grid; place-items: center; block-size: 100%; color: var(--accent); }
+.thumbnails button { position: relative; overflow: hidden; background: var(--surface-muted); padding: 0; border: 1px solid var(--border); border-radius: 8px; aspect-ratio: 5 / 3; }
+.thumbnails img, .thumbnails video { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.thumbnail-play { position: absolute; inset: 0; display: grid; place-items: center; inline-size: 34px; block-size: 34px; margin: auto; border-radius: 50%; background: var(--accent-hover); color: var(--surface); }
 .gallery-link { margin-block-end: 8px; }
 
 .page-heading { display: flex; gap: 13px; align-items: center; margin-block-end: 20px; }

@@ -194,15 +194,18 @@ function UploadForm({ outing, done }) {
 
 function Gallery({ details, selected }) {
   const [selection, setSelection] = useState(selected || details.media[0]?.id)
+  const [failed, setFailed] = useState(null)
   const current = details.media.find((file) => file.id === selection)
+  const src = current ? fileUrl(details.outing.token, current.id) : null
   return <section className="form">
     <h2 id="dialog-title">ألبوم الطلعة</h2>
     {current && <div className="gallery-preview">
-      {current.mime.startsWith('video/') ? <video key={current.id} src={fileUrl(details.outing.token, current.id)} controls playsInline preload="metadata" /> :
-        <img src={fileUrl(details.outing.token, current.id)} alt={current.filename} />}
-      <a href={fileUrl(details.outing.token, current.id)} target="_blank" rel="noreferrer" className="button text-button"><ArrowDownToLine size={16} /> فتح الملف</a>
+      {failed === current.id ? <p className="form-description">تعذّرت معاينة الملف. تقدر تحمّله من الرابط أدناه.</p> :
+        current.mime.startsWith('video/') ? <video key={current.id} src={src} controls playsInline preload="metadata" onError={() => setFailed(current.id)} /> :
+          <img key={current.id} src={src} alt={current.filename} onError={() => setFailed(current.id)} />}
+      <a href={src} download={current.filename} target="_blank" rel="noreferrer" className="button text-button"><ArrowDownToLine size={16} /> تحميل الملف</a>
     </div>}
-    {details.media.length > 1 && <div className="file-switcher">{details.media.map((file, index) => <button key={file.id} type="button" className="button outline" aria-pressed={file.id === selection} onClick={() => setSelection(file.id)}>
+    {details.media.length > 1 && <div className="file-switcher">{details.media.map((file, index) => <button key={file.id} type="button" className="button outline" aria-pressed={file.id === selection} onClick={() => { setSelection(file.id); setFailed(null) }}>
       {file.mime.startsWith('video/') ? 'مقطع' : 'صورة'} {number(index + 1)}
     </button>)}</div>}
   </section>

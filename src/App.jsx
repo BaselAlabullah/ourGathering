@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Archive, ArrowLeft, CalendarDays, Check, ChevronDown, ClipboardList, Clock3, Ellipsis, ExternalLink, House, ImagePlus,
-  Images, KeyRound, MapPin, Pencil, Plus, Share2, TentTree, Trash2, UsersRound, X,
+  Images, KeyRound, MapPin, Pencil, Play, Plus, Share2, TentTree, Trash2, UsersRound, X,
 } from 'lucide-react'
 import { api, assigned, dateLabel, fileUrl, itemPriorities, number, outingPath, timeLabel } from './client.js'
 import { Dialog, DialogContent } from './Dialogs.jsx'
@@ -153,11 +153,15 @@ function AlbumCard({ details, open }) {
   return (
     <section className="panel side-panel album-card" aria-labelledby="album-title">
       <div className="heading-with-icon"><span className="section-icon album-icon"><Images size={21} /></span><h2 id="album-title">ألبوم الطلعة</h2></div>
-      {media.length ? <div className="thumbnails">{media.slice(0, 4).map((file) => (
-        <button type="button" key={file.id} onClick={() => open({ kind: 'gallery', selected: file.id })} aria-label={file.filename}>
-          {file.mime.startsWith('image/') ? <img src={fileUrl(outing.token, file.id)} alt="" loading="lazy" /> : <span><Images size={23} /></span>}
+      {media.length ? <div className="thumbnails">{media.slice(0, 4).map((file) => {
+        const src = fileUrl(outing.token, file.id)
+        return <button type="button" key={file.id} onClick={() => open({ kind: 'gallery', selected: file.id })} aria-label={file.filename}>
+          {file.mime.startsWith('video/') ? <>
+            <video src={`${src}#t=0.1`} preload="metadata" muted playsInline aria-hidden="true" />
+            <span className="thumbnail-play"><Play size={17} aria-hidden="true" /></span>
+          </> : <img src={src} alt="" loading="lazy" />}
         </button>
-      ))}</div> : <p className="album-empty">صور ومقاطع الطلعة تظهر هنا.</p>}
+      })}</div> : <p className="album-empty">صور ومقاطع الطلعة تظهر هنا.</p>}
       {media.length > 0 && <button className="button text-button gallery-link" type="button" onClick={() => open({ kind: 'gallery' })}>عرض الألبوم <ArrowLeft size={16} /></button>}
       <button className="button outline upload-button" type="button" onClick={() => open({ kind: 'upload' })}><ImagePlus size={17} /> إضافة صور أو مقاطع</button>
     </section>

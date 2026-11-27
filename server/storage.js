@@ -62,7 +62,9 @@ export function createStorage({ mediaRoot, blobToken }) {
     const constraints = operation === 'put' ? {
       allowedContentTypes: [media.mime], maximumSizeInBytes: media.size,
     } : {}
-    const { presignedUrl } = await presignUrl(signed, { pathname: path, operation, validUntil: expiry, ...constraints })
+    const { presignedUrl } = await presignUrl(signed, {
+      pathname: path, operation, access: 'private', validUntil: expiry, ...constraints,
+    })
     return presignedUrl
   }
 
