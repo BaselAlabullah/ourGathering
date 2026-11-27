@@ -2,11 +2,6 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import pg from 'pg'
 
 const schema = `
-  CREATE TABLE IF NOT EXISTS gathering (
-    id integer PRIMARY KEY CHECK (id = 1),
-    token text NOT NULL
-  );
-  ALTER TABLE gathering ADD COLUMN IF NOT EXISTS owner_visitor text;
   CREATE TABLE IF NOT EXISTS outings (
     token text PRIMARY KEY,
     title text NOT NULL,
@@ -97,7 +92,6 @@ export async function initialize(db, shared = false) {
     if (shared) await tx.query('SELECT pg_advisory_xact_lock(561275031)')
     if (shared) await tx.query(schema)
     else await tx.exec(schema)
-    await tx.query('INSERT INTO gathering (id, token) VALUES (1, $1) ON CONFLICT DO NOTHING', [token()])
   })
   return db
 }

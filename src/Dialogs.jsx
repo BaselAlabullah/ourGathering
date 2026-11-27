@@ -143,7 +143,7 @@ function Attendees({ details }) {
     <h2 id="dialog-title">الحضور</h2>
     <h3>أكدوا الحضور <span>{number(coming.length)}</span></h3>
     {coming.length ? <ul className="name-list">{coming.map((entry, index) => <li key={index}><UserRound size={16} /> {entry.name}</li>)}</ul> : <p className="form-description">ما أحد أكّد حضوره إلى الآن.</p>}
-    {details.admin && absent.length > 0 && <><h3>اعتذروا <span>{number(absent.length)}</span></h3><ul className="name-list">
+    {absent.length > 0 && <><h3>اعتذروا <span>{number(absent.length)}</span></h3><ul className="name-list">
       {absent.map((entry, index) => <li key={index}><UserRound size={16} /> {entry.name}</li>)}
     </ul></>}
   </section>

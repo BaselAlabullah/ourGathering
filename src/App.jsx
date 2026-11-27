@@ -1,15 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Archive, ArrowLeft, CalendarDays, Check, ChevronDown, ClipboardList, Clock3, Ellipsis, ExternalLink, House, ImagePlus,
-  Images, KeyRound, Link2, ListChecks, MapPin, Package, Pencil, Plus, Share2, TentTree, UserRound, UsersRound, X,
+  Images, KeyRound, ListChecks, MapPin, Package, Pencil, Plus, Share2, TentTree, UserRound, UsersRound, X,
 } from 'lucide-react'
 import { api, assigned, dateLabel, fileUrl, itemPriorities, number, timeLabel } from './client.js'
 import { Dialog, DialogContent } from './Dialogs.jsx'
 
-function Header({ state, path, navigate, open, loading }) {
-  const summary = state?.summary
-  const hasOutings = summary?.upcoming.length || summary?.archive.length
-  const member = summary?.admin || summary?.group || hasOutings > 0
+function Header({ path, navigate, open, loading }) {
   const home = path === '/' || path.startsWith('/group/') || path === '/manage'
   return (
     <header className="topbar">
@@ -18,14 +15,14 @@ function Header({ state, path, navigate, open, loading }) {
           <span className="brand-mark"><TentTree size={22} strokeWidth={1.8} /></span>
           <span>طلعتنا</span>
         </a>
-        {member && <nav className="navigation" aria-label="روابط التطبيق">
+        <nav className="navigation" aria-label="روابط التطبيق">
           <a aria-current={home ? 'page' : undefined} href="/" onClick={(event) => navigate(event, '/')}>
             <House size={17} /> <span>الرئيسية</span>
           </a>
           <a aria-current={path === '/archive' ? 'page' : undefined} href="/archive" onClick={(event) => navigate(event, '/archive')}>
             <Archive size={17} /> <span>الأرشيف</span>
           </a>
-        </nav>}
+        </nav>
         {!home && <button type="button" className="button primary new-outing" disabled={loading} onClick={() => open({ kind: 'outing' })}>
           <Plus size={18} /> طلعة جديدة
         </button>}
@@ -171,8 +168,8 @@ function AlbumCard({ details, open }) {
   )
 }
 
-function ArchiveList({ outings, navigate, empty }) {
-  if (!outings.length) return <p className="panel archive-empty">{empty}</p>
+function ArchiveList({ outings, navigate }) {
+  if (!outings.length) return <p className="panel archive-empty">بتظهر هنا الطلعات بعد ما يمرّ تاريخها.</p>
   return <ul className="panel archive-list">{outings.map((outing) => {
     const href = `/outing/${outing.token}`
     return <li key={outing.token}>
@@ -190,33 +187,23 @@ function ArchiveList({ outings, navigate, empty }) {
   })}</ul>
 }
 
-const emptyArchive = 'بتظهر هنا الطلعات بعد ما يمرّ تاريخها.'
-const inviteForArchive = 'افتح رابط القروب على هذا الجهاز عشان تظهر لك الطلعات القادمة والسابقة.'
-
 function ArchivePage({ summary, navigate }) {
-  const hasAccess = summary.admin || summary.group || summary.upcoming.length > 0
   return <section className="archive-page">
     <div className="page-heading"><span className="section-icon"><Archive size={23} /></span><h1>أرشيف الطلعات</h1></div>
-    <ArchiveList outings={summary.archive} navigate={navigate} empty={hasAccess ? emptyArchive : inviteForArchive} />
+    <ArchiveList outings={summary.archive} navigate={navigate} />
   </section>
 }
 
-function HomePage({ summary, navigate, open, shareGroup }) {
-  const hasAccess = summary.admin || summary.group || summary.upcoming.length > 0
+function HomePage({ summary, navigate, open }) {
   const recent = summary.archive.slice(0, 5)
   return <>
     <section className="welcome-hero" aria-labelledby="welcome-title">
       <div className="welcome-content">
         <h1 id="welcome-title">حيّاكم في طلعتنا</h1>
         <p>نسّقوا طلعتكم الجاية وارجعوا لصور ومقاطع الطلعات السابقة.</p>
-        <div className="welcome-actions">
-          <button type="button" className="button primary welcome-create" onClick={() => open({ kind: 'outing' })}>
-            <Plus size={19} /> إنشاء طلعة جديدة
-          </button>
-          {summary.groupToken && <button type="button" className="button outline group-share" onClick={shareGroup}>
-            <Share2 size={17} /> مشاركة رابط القروب
-          </button>}
-        </div>
+        <button type="button" className="button primary welcome-create" onClick={() => open({ kind: 'outing' })}>
+          <Plus size={19} /> إنشاء طلعة جديدة
+        </button>
       </div>
       {summary.upcoming.length > 0 && <section className="welcome-upcoming" aria-labelledby="upcoming-title">
         <h2 id="upcoming-title"><CalendarDays size={17} /> الطلعات القادمة</h2>
@@ -236,7 +223,7 @@ function HomePage({ summary, navigate, open, shareGroup }) {
           عرض الأرشيف <ArrowLeft size={16} aria-hidden="true" />
         </a>}
       </div>
-      <ArchiveList outings={recent} navigate={navigate} empty={hasAccess ? emptyArchive : inviteForArchive} />
+      <ArchiveList outings={recent} navigate={navigate} />
     </section>
   </>
 }
@@ -268,7 +255,7 @@ export default function App() {
     const revision = ++requestRevision.current
     const route = routeOf(path)
     try {
-      const summary = await api('bootstrap', route.type === 'group' ? { group: route.token || '' } : { demo: route.type === 'home' ? '1' : '0' }, undefined, signal)
+      const summary = await api('bootstrap', { demo: route.type === 'home' ? '1' : '0' }, undefined, signal)
       const event = route.type === 'outing' ? await api('outing', { outing: route.token || '' }, undefined, signal) : null
       if (revision === requestRevision.current && !signal?.aborted) {
         setPage({ path, summary, event })
@@ -321,16 +308,8 @@ export default function App() {
     noticeTimer.current = window.setTimeout(() => setNotice(''), 3200)
   }
 
-  async function share(relative, title, native = false) {
+  async function share(relative, title) {
     const link = new URL(relative, window.location.origin).href
-    if (native && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({ title, url: link })
-        return
-      } catch (error) {
-        if (error?.name === 'AbortError') return
-      }
-    }
     try {
       await navigator.clipboard.writeText(link)
       toast('تم نسخ الرابط')
@@ -343,8 +322,6 @@ export default function App() {
   const details = state?.event
   const summary = state?.summary
   const manageLogin = path === '/manage' && summary?.legacyLogin && !summary.admin
-  const isHome = !details && path !== '/archive' && !manageLogin
-  const shareGroup = () => share(`/group/${summary.groupToken}`, 'رابط القروب والأرشيف', true)
 
   async function submit(op, data, message) {
     const result = await api(op, {}, data)
@@ -359,7 +336,7 @@ export default function App() {
   }
 
   return <>
-    <Header state={state || page} path={path} navigate={navigate} open={setDialog} loading={!state} />
+    <Header path={path} navigate={navigate} open={setDialog} loading={!state} />
     <main className="layout" id="main">
       {problem ? <div className="panel empty-page"><p>{problem}</p><button className="button outline" type="button" onClick={() => refresh()}>إعادة المحاولة</button></div> : !state ? (
         <div className="loading" role="status">جاري التحميل…</div>
@@ -374,11 +351,8 @@ export default function App() {
             <aside className="side-column"><AttendanceCard details={details} open={setDialog} /><AlbumCard details={details} open={setDialog} /></aside>
           </div>
         </>
-      ) : manageLogin ? <ManagePage open={setDialog} /> : <HomePage summary={summary} navigate={navigate} open={setDialog} shareGroup={shareGroup} />}
-      {(summary?.demo || (summary?.groupToken && !isHome)) && <footer className="footer">
-        {summary.groupToken && !isHome && <button type="button" className="button text-button" onClick={() => share(`/group/${summary.groupToken}`, 'رابط القروب والأرشيف')}><Link2 size={17} /> نسخ رابط القروب والأرشيف</button>}
-        {summary.demo && <span>معاينة · بيانات تجريبية</span>}
-      </footer>}
+      ) : manageLogin ? <ManagePage open={setDialog} /> : <HomePage summary={summary} navigate={navigate} open={setDialog} />}
+      {summary?.demo && <footer className="footer">معاينة · بيانات تجريبية</footer>}
     </main>
     {dialog && <Dialog close={() => setDialog(null)} key={`${dialog.kind}-${dialog.assignment?.id || dialog.selected || ''}`}>
       <DialogContent dialog={dialog} details={details} summary={summary} submit={submit} open={setDialog} done={async (message) => { setDialog(null); await refresh(); toast(message) }} />

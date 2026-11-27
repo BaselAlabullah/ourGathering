@@ -72,24 +72,22 @@ async function findOuting(db, outingToken) {
   return { ...outing, past: outing.date < day() }
 }
 
-async function summary(db, context) {
-  const { admin, group, local, visitor, legacyLogin, groupToken } = context
+async function summary(db, { admin, local, legacyLogin }) {
   const today = day()
   const { rows } = await db.query(`
     SELECT ${outingFields},
       (SELECT count(*)::int FROM attendance WHERE outing_token = outings.token AND status = 'yes') AS attendees,
       (SELECT count(*)::int FROM media WHERE outing_token = outings.token AND ready) AS photos
-    FROM outings WHERE $1::boolean OR owner_visitor = $2 ORDER BY date, time, created_at
-  `, [admin || group, visitor])
+    FROM outings ORDER BY date, time, created_at
+  `)
   return {
-    admin, group, demo: local, today, legacyLogin,
+    admin, demo: local, today, legacyLogin,
     upcoming: rows.filter((outing) => outing.date >= today),
     archive: rows.filter((outing) => outing.date < today).reverse(),
-    groupToken: admin || group ? groupToken : undefined,
   }
 }
 
-async function detail(db, { owner_visitor: _owner, ...outing }, visitor, admin, group) {
+async function detail(db, { owner_visitor: _owner, ...outing }, visitor, admin) {
   const { rows: items } = await db.query(`
     SELECT items.id, items.title, items.kind, items.priority, items.quantity,
       COALESCE(json_agg(json_build_object('id', assignments.id, 'name', assignments.name,
@@ -100,14 +98,14 @@ async function detail(db, { owner_visitor: _owner, ...outing }, visitor, admin, 
   `, [outing.token, visitor])
   const { rows: attendance } = await db.query(`
     SELECT name, status, visitor = $2 AS mine FROM attendance
-    WHERE outing_token = $1 AND (status = 'yes' OR visitor = $2 OR $3::boolean) ORDER BY name
-  `, [outing.token, visitor, admin])
+    WHERE outing_token = $1 ORDER BY name
+  `, [outing.token, visitor])
   const { rows: media } = await db.query('SELECT id, filename, mime FROM media WHERE outing_token = $1 AND ready ORDER BY created_at DESC', [outing.token])
   attendance.forEach((entry) => { entry.mine = Boolean(entry.mine) })
-  return { outing, items, media, attendance, admin, group }
+  return { outing, items, media, attendance, admin }
 }
 
-async function saveOuting(db, data, { visitor, admin, group }) {
+async function saveOuting(db, data, { visitor, admin }) {
   const existing = data.outing ? await findOuting(db, data.outing) : null
   if (existing && !admin && existing.owner_visitor !== visitor) throw forbidden()
 
@@ -120,13 +118,10 @@ async function saveOuting(db, data, { visitor, admin, group }) {
 
   const outingToken = token()
   await db.transaction(async (tx) => {
-    await tx.query(`UPDATE gathering SET owner_visitor = $1
-      WHERE id = 1 AND owner_visitor IS NULL AND NOT EXISTS (SELECT 1 FROM outings)`, [visitor])
     await tx.query('INSERT INTO outings (title, date, time, location, notes, map_url, token, owner_visitor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
       [...values, mapUrl ?? '', outingToken, visitor])
     if (data.copyFrom) {
       const source = await findOuting(tx, data.copyFrom)
-      if (!admin && !group && source.owner_visitor !== visitor) throw forbidden()
       const { rows } = await tx.query('SELECT title, kind, priority, quantity FROM items WHERE outing_token = $1 ORDER BY sort_order', [source.token])
       for (const item of rows) {
         await tx.query('INSERT INTO items (id, outing_token, title, kind, priority, quantity) VALUES ($1,$2,$3,$4,$5,$6)',
@@ -235,18 +230,10 @@ export function createApp({ db, local = false, legacyKey = local ? 'local-demo' 
       const origin = request.headers.get('origin')
       if (request.method !== 'GET' && origin && origin !== url.origin) throw forbidden()
       const database = await connect()
-      const { rows: [{ token: groupToken, owner_visitor: groupOwner }] } = await database.query('SELECT token, owner_visitor FROM gathering WHERE id = 1')
       let admin = Boolean(adminCookie) && equal(cookies.get('gathering_admin') || '', adminCookie)
-      let group = groupOwner === visitor || equal(cookies.get('gathering_group') || '', groupToken)
-      const getSummary = () => summary(database, { admin, group, local, groupToken, visitor, legacyLogin })
+      const getSummary = () => summary(database, { admin, local, legacyLogin })
 
       if (request.method === 'GET' && op === 'bootstrap') {
-        const invite = url.searchParams.get('group')
-        if (invite) {
-          if (!equal(invite, groupToken)) throw missing()
-          group = true
-          setCookie('gathering_group', groupToken)
-        }
         if (local && url.searchParams.get('demo') === '1' && !admin) {
           admin = true
           setCookie('gathering_admin', adminCookie)
@@ -256,7 +243,7 @@ export function createApp({ db, local = false, legacyKey = local ? 'local-demo' 
 
       if (request.method === 'GET' && op === 'outing') {
         const outing = await findOuting(database, url.searchParams.get('outing'))
-        return json(await detail(database, outing, visitor, admin || outing.owner_visitor === visitor, group))
+        return json(await detail(database, outing, visitor, admin || outing.owner_visitor === visitor))
       }
 
       if ((request.method === 'GET' && op === 'file') || (local && request.method === 'PUT' && op === 'uploadFile')) {
@@ -287,7 +274,7 @@ export function createApp({ db, local = false, legacyKey = local ? 'local-demo' 
         return json(await getSummary())
       }
       if (op === 'saveOuting') {
-        return json(await saveOuting(database, data, { visitor, admin, group }))
+        return json(await saveOuting(database, data, { visitor, admin }))
       }
 
       const outing = await findOuting(database, data.outing)
@@ -340,7 +327,7 @@ export function createApp({ db, local = false, legacyKey = local ? 'local-demo' 
         default:
           throw missing()
       }
-      return json(await detail(database, outing, visitor, canManage, group))
+      return json(await detail(database, outing, visitor, canManage))
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status)
       console.error('Gathering request failed', op, error.code || error.name)
