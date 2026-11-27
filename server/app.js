@@ -329,7 +329,6 @@ export function createApp({ db, local = false, legacyKey = local ? 'local-demo' 
       const canManage = admin || outing.owner_visitor === visitor
       switch (op) {
         case 'attendance': {
-          if (outing.past) throw new HttpError(409, 'انتهت هذه الطلعة.')
           const name = string(data.name, 60)
           const status = oneOf(data.status, ['yes', 'no'])
           await database.query(`INSERT INTO attendance (outing_token, visitor, name, status) VALUES ($1,$2,$3,$4)

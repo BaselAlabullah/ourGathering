@@ -141,9 +141,9 @@ function AttendanceCard({ details, open }) {
         <span className="avatars" aria-hidden="true">{coming.slice(0, 4).map((entry, index) => <span className={`avatar color-${index}`} key={index}>{entry.name.slice(0, 1)}</span>)}</span>
         <ArrowLeft className="attendance-arrow" size={16} />
       </button>
-      {!details.outing.past && <button className="button primary attendance-button" type="button" onClick={() => open({ kind: 'attendance', value: mine })}>
+      <button className="button primary attendance-button" type="button" onClick={() => open({ kind: 'attendance', value: mine })}>
         {mine ? <Pencil size={16} /> : <Check size={18} />} {mine ? (mine.status === 'yes' ? 'بحضر · تعديل الرد' : 'ما أقدر · تعديل الرد') : 'تأكيد الحضور'}
-      </button>}
+      </button>
     </section>
   )
 }
