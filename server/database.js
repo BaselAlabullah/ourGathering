@@ -26,14 +26,15 @@ const schema = `
     quantity integer NOT NULL CHECK (quantity BETWEEN 1 AND 99),
     sort_order bigint GENERATED ALWAYS AS IDENTITY
   );
+  ALTER TABLE items ADD COLUMN IF NOT EXISTS priority text CHECK (priority IN ('essential', 'extra'));
   CREATE TABLE IF NOT EXISTS assignments (
     id text PRIMARY KEY,
     item_id text NOT NULL REFERENCES items(id) ON DELETE CASCADE,
     visitor text,
     name text NOT NULL,
-    quantity integer NOT NULL CHECK (quantity BETWEEN 1 AND 99),
-    UNIQUE (item_id, visitor)
+    quantity integer NOT NULL CHECK (quantity BETWEEN 1 AND 99)
   );
+  ALTER TABLE assignments DROP CONSTRAINT IF EXISTS assignments_item_id_visitor_key;
   CREATE TABLE IF NOT EXISTS attendance (
     outing_token text NOT NULL REFERENCES outings(token) ON DELETE CASCADE,
     visitor text NOT NULL,
@@ -52,6 +53,7 @@ const schema = `
     created_at timestamptz NOT NULL DEFAULT now()
   );
   CREATE INDEX IF NOT EXISTS items_outing_idx ON items (outing_token);
+  CREATE INDEX IF NOT EXISTS assignments_item_visitor_idx ON assignments (item_id, visitor);
   CREATE INDEX IF NOT EXISTS media_outing_idx ON media (outing_token);
   CREATE INDEX IF NOT EXISTS outings_owner_idx ON outings (owner_visitor);
 `

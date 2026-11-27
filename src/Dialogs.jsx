@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, Check, ImagePlus, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react'
-import { assigned, dateLabel, fileUrl, number, upload } from './client.js'
+import { assigned, dateLabel, fileUrl, itemPriorities, number, upload } from './client.js'
 
 export function Dialog({ children, close }) {
   const ref = useRef(null)
@@ -52,7 +52,7 @@ function OutingForm({ value, summary, submit }) {
       <input name="map_url" type="url" dir="ltr" maxLength="2048" autoComplete="off" defaultValue={value?.map_url} placeholder="https://maps.app.goo.gl/…" />
     </label>
     <label>ملاحظات <small>اختياري</small><textarea name="notes" rows="2" maxLength="500" defaultValue={value?.notes} /></label>
-    {!value && templates.length > 0 && <label>نسخ قائمة المستلزمات والأدوار<select name="copyFrom" defaultValue="">
+    {!value && templates.length > 0 && <label>نسخ قائمة الأغراض والأدوار<select name="copyFrom" defaultValue="">
       <option value="">ابدأ بقائمة جديدة</option>
       {templates.map((entry) => <option value={entry.token} key={entry.token}>{entry.title} · {dateLabel(entry.date)}</option>)}
     </select></label>}
@@ -70,14 +70,37 @@ function AttendanceForm({ value, outing, submit }) {
   </Form>
 }
 
-function ItemForm({ item, outing, submit }) {
-  return <Form title={item ? 'تعديل البند' : 'إضافة بند'} button={item ? 'حفظ التعديل' : 'إضافة البند'} action={(fields) => submit('saveItem', {
-    id: item?.id, outing, title: fields.get('title'), kind: fields.get('kind'), quantity: Number(fields.get('quantity')),
-  }, item ? 'تم تعديل البند' : 'تمت إضافة البند')}>
-    <label>اسم البند<input name="title" maxLength="90" defaultValue={item?.title} required /></label>
+function QuantityField({ label, value = 1 }) {
+  return <label>{label}<input name="quantity" type="text" inputMode="numeric" pattern="[0-9٠-٩۰-۹]{1,2}"
+    maxLength="2" autoComplete="off" defaultValue={value} required /></label>
+}
+
+function parseQuantity(input, min, max) {
+  const digits = '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'
+  const normalized = String(input).replace(/[٠-٩۰-۹]/g, (digit) => String(digits.indexOf(digit) % 10))
+  const quantity = Number(normalized)
+  if (!/^[0-9]{1,2}$/.test(normalized) || quantity < min || quantity > max) {
+    throw new Error(`أدخل كمية من ${number(min)} إلى ${number(max)}.`)
+  }
+  return quantity
+}
+
+function ItemForm({ item, itemKind, outing, submit }) {
+  const kind = item?.kind || itemKind || 'supply'
+  const role = kind === 'role'
+  const noun = role ? 'الدور' : 'الغرض'
+  const addLabel = role ? 'إضافة دور' : 'إضافة غرض'
+  const min = Math.max(1, item ? assigned(item) : 1)
+  return <Form title={item ? `تعديل ${noun}` : addLabel} button={item ? 'حفظ التعديل' : addLabel} action={(fields) => submit('saveItem', {
+    id: item?.id, outing, title: fields.get('title'), kind, priority: fields.get('priority'), quantity: parseQuantity(fields.get('quantity'), min, 99),
+  }, item ? `تم تعديل ${noun}` : `تمت إضافة ${noun}`)}>
+    <label>مسمى {noun}<input name="title" maxLength="90" defaultValue={item?.title} required /></label>
     <div className="form-row">
-      <label>النوع<select name="kind" defaultValue={item?.kind || 'supply'}><option value="supply">مستلزم</option><option value="role">دور</option></select></label>
-      <label>الكمية المطلوبة<input name="quantity" type="number" min={Math.max(1, item ? assigned(item) : 1)} max="99" defaultValue={item?.quantity || 1} required /></label>
+      <label>النوع <small>اختياري</small><select name="priority" defaultValue={item?.priority || ''}>
+        <option value="">بدون تحديد</option>
+        {Object.entries(itemPriorities).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select></label>
+      <QuantityField label="الكمية المطلوبة" value={item?.quantity} />
     </div>
   </Form>
 }
@@ -85,27 +108,30 @@ function ItemForm({ item, outing, submit }) {
 function ClaimForm({ item, assignment, outing, managed, name, submit, open }) {
   const max = item.quantity - assigned(item) + (assignment?.quantity || 0)
   const payload = { outing, item: item.id, assignment: assignment?.id, managed }
-  const title = managed ? 'توزيع البند' : assignment ? 'تعديل التكفّل' : 'التكفّل بالبند'
+  const noun = item.kind === 'role' ? 'الدور' : 'الغرض'
+  const title = managed ? `توزيع ${noun}` : assignment ? 'تعديل التكفّل' : `التكفّل ب${noun}`
+  const suggestedName = !managed && !item.assignments.some((entry) => entry.mine && entry.name === name) ? name : ''
   return <Form title={title} button={assignment || managed ? 'حفظ التوزيع' : 'تأكيد التكفّل'} action={(fields) => submit('assignment', {
-    ...payload, name: fields.get('name'), quantity: Number(fields.get('quantity') ?? 1),
+    ...payload, name: fields.get('name'), quantity: item.quantity > 1 ? parseQuantity(fields.get('quantity'), 1, max) : 1,
   }, 'تم حفظ التوزيع')}>
     <p className="form-description">{item.title}{item.quantity > 1 && ` · المتاح لك ${number(max)}`}</p>
-    <label>{managed ? 'اسم المسؤول' : 'اسمك'}<input name="name" maxLength="60" defaultValue={assignment?.name || (managed ? '' : name)} autoComplete="name" required /></label>
-    {item.quantity > 1 && <label>الكمية<input name="quantity" type="number" min="1" max={max} defaultValue={assignment?.quantity || 1} required /></label>}
+    <label>{managed ? 'اسم المسؤول' : 'اسمك'}<input name="name" maxLength="60" defaultValue={assignment?.name || suggestedName} autoComplete="name" required /></label>
+    {item.quantity > 1 && <QuantityField label="الكمية" value={assignment?.quantity} />}
     {assignment && <button type="button" className="button text-button destructive" onClick={() => open({ kind: 'removeClaim', payload })}><Trash2 size={16} /> إلغاء التكفّل</button>}
   </Form>
 }
 
 function ItemMenu({ item, open }) {
+  const noun = item.kind === 'role' ? 'الدور' : 'الغرض'
   return <section className="form">
     <h2 id="dialog-title">{item.title}</h2>
     <div className="dialog-list">
-      <button type="button" className="button outline" onClick={() => open({ kind: 'item', item })}><Pencil size={16} /> تعديل البند</button>
+      <button type="button" className="button outline" onClick={() => open({ kind: 'item', item })}><Pencil size={16} /> تعديل {noun}</button>
       {assigned(item) < item.quantity && <button type="button" className="button outline" onClick={() => open({ kind: 'managedClaim', item })}><Plus size={17} /> تعيين مسؤول</button>}
       {item.assignments.map((assignment) => <button key={assignment.id} type="button" className="button outline" onClick={() => open({ kind: 'managedClaim', item, assignment })}>
         <UserRound size={16} /> {assignment.name}{item.quantity > 1 && ` (${number(assignment.quantity)})`} <Pencil size={14} className="list-tail" />
       </button>)}
-      <button type="button" className="button text-button destructive" onClick={() => open({ kind: 'removeItem', item })}><Trash2 size={16} /> حذف البند</button>
+      <button type="button" className="button text-button destructive" onClick={() => open({ kind: 'removeItem', item })}><Trash2 size={16} /> حذف {noun}</button>
     </div>
   </section>
 }
@@ -192,16 +218,19 @@ export function DialogContent({ dialog, details, summary, submit, open, done }) 
     </Form>
     case 'attendance': return <AttendanceForm value={value} outing={outing} submit={submit} />
     case 'attendees': return <Attendees details={details} />
-    case 'item': return <ItemForm item={item} outing={outing} submit={submit} />
+    case 'item': return <ItemForm item={item} itemKind={dialog.itemKind} outing={outing} submit={submit} />
     case 'itemMenu': return <ItemMenu item={item} open={open} />
     case 'claim':
     case 'managedClaim': return <ClaimForm item={item} assignment={assignment} outing={outing} managed={kind === 'managedClaim'} name={details.attendance.find((entry) => entry.mine)?.name} submit={submit} open={open} />
     case 'removeClaim': return <Form danger title="إلغاء التكفّل" button="تأكيد الإلغاء" action={() => submit('assignment', { ...payload, quantity: 0 }, 'تم إلغاء التكفّل')}>
-      <p className="form-description">ترجع الكمية لقائمة البنود المتبقية.</p>
+      <p className="form-description">ترجع الكمية للقائمة وتكون متاحة للتكفّل.</p>
     </Form>
-    case 'removeItem': return <Form danger title="حذف البند" button="حذف البند" action={() => submit('removeItem', { id: item.id, outing }, 'تم حذف البند')}>
-      <p className="form-description">ينحذف «{item.title}» وأي تكفّل مسجّل عليه من القائمة.</p>
-    </Form>
+    case 'removeItem': {
+      const noun = item.kind === 'role' ? 'الدور' : 'الغرض'
+      return <Form danger title={`حذف ${noun}`} button={`حذف ${noun}`} action={() => submit('removeItem', { id: item.id, outing }, `تم حذف ${noun}`)}>
+        <p className="form-description">ينحذف «{item.title}» وأي تكفّل مسجّل عليه من القائمة.</p>
+      </Form>
+    }
     case 'share': return <section className="form"><h2 id="dialog-title">{dialog.title}</h2><label>انسخ الرابط وشاركه<input dir="ltr" value={dialog.link} readOnly onFocus={(event) => event.target.select()} /></label></section>
     case 'upload': return <UploadForm outing={outing} done={done} />
     case 'gallery': return <Gallery details={details} selected={dialog.selected} />

@@ -1,4 +1,5 @@
 export const number = (value) => new Intl.NumberFormat('ar-SA').format(value)
+export const itemPriorities = { essential: 'ضروري', extra: 'كماليات' }
 
 export function dateLabel(value, options = { weekday: 'long', day: 'numeric', month: 'long' }) {
   return new Intl.DateTimeFormat('ar-SA', { calendar: 'gregory', timeZone: 'UTC', ...options }).format(new Date(`${value}T12:00:00Z`))

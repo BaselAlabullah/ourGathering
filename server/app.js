@@ -91,7 +91,7 @@ async function summary(db, context) {
 
 async function detail(db, { owner_visitor: _owner, ...outing }, visitor, admin, group) {
   const { rows: items } = await db.query(`
-    SELECT items.id, items.title, items.kind, items.quantity,
+    SELECT items.id, items.title, items.kind, items.priority, items.quantity,
       COALESCE(json_agg(json_build_object('id', assignments.id, 'name', assignments.name,
         'quantity', assignments.quantity, 'mine', COALESCE(assignments.visitor = $2, false)) ORDER BY assignments.name, assignments.id)
         FILTER (WHERE assignments.id IS NOT NULL), '[]'::json) AS assignments
@@ -127,9 +127,10 @@ async function saveOuting(db, data, { visitor, admin, group }) {
     if (data.copyFrom) {
       const source = await findOuting(tx, data.copyFrom)
       if (!admin && !group && source.owner_visitor !== visitor) throw forbidden()
-      const { rows } = await tx.query('SELECT title, kind, quantity FROM items WHERE outing_token = $1 ORDER BY sort_order', [source.token])
+      const { rows } = await tx.query('SELECT title, kind, priority, quantity FROM items WHERE outing_token = $1 ORDER BY sort_order', [source.token])
       for (const item of rows) {
-        await tx.query('INSERT INTO items (id, outing_token, title, kind, quantity) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), outingToken, item.title, item.kind, item.quantity])
+        await tx.query('INSERT INTO items (id, outing_token, title, kind, priority, quantity) VALUES ($1,$2,$3,$4,$5,$6)',
+          [randomUUID(), outingToken, item.title, item.kind, item.priority, item.quantity])
       }
     }
   })
@@ -137,7 +138,7 @@ async function saveOuting(db, data, { visitor, admin, group }) {
 }
 
 async function lockItem(tx, outing, id) {
-  const { rows: [item] } = await tx.query('SELECT id, quantity FROM items WHERE outing_token = $1 AND id = $2 FOR UPDATE', [outing.token, id])
+  const { rows: [item] } = await tx.query('SELECT id, kind, priority, quantity FROM items WHERE outing_token = $1 AND id = $2 FOR UPDATE', [outing.token, id])
   if (!item) throw missing()
   return item
 }
@@ -149,16 +150,21 @@ async function assignedQuantity(tx, id, except = '') {
 
 async function saveItem(db, outing, data) {
   const title = string(data.title, 90)
-  const kind = oneOf(data.kind, ['supply', 'role'])
+  const kind = data.kind === undefined ? undefined : oneOf(data.kind, ['supply', 'role'])
+  let priority = data.priority
+  if (priority === '') priority = null
+  if (priority != null) oneOf(priority, ['essential', 'extra'])
   const quantity = integer(data.quantity, 1, 99)
   if (!data.id) {
-    await db.query('INSERT INTO items (id, outing_token, title, kind, quantity) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), outing.token, title, kind, quantity])
+    await db.query('INSERT INTO items (id, outing_token, title, kind, priority, quantity) VALUES ($1,$2,$3,$4,$5,$6)',
+      [randomUUID(), outing.token, title, kind ?? 'supply', priority ?? null, quantity])
     return
   }
   await db.transaction(async (tx) => {
     const item = await lockItem(tx, outing, data.id)
     if (quantity < await assignedQuantity(tx, item.id)) throw conflict()
-    await tx.query('UPDATE items SET title = $1, kind = $2, quantity = $3 WHERE id = $4', [title, kind, quantity, item.id])
+    await tx.query('UPDATE items SET title = $1, kind = $2, priority = $3, quantity = $4 WHERE id = $5',
+      [title, kind ?? item.kind, priority === undefined ? item.priority : priority, quantity, item.id])
   })
 }
 
@@ -171,10 +177,14 @@ async function setAssignment(db, outing, data, visitor, admin) {
 
   await db.transaction(async (tx) => {
     const item = await lockItem(tx, outing, data.item)
-    const match = managed ? 'id = $2' : 'visitor = $2'
-    const key = managed ? data.assignment ?? '' : visitor
-    const { rows: [existing] } = await tx.query(`SELECT id FROM assignments WHERE item_id = $1 AND ${match}`, [item.id, key])
-    if (managed && data.assignment && !existing) throw missing()
+    const { rows: [existing] } = await tx.query(`SELECT id FROM assignments
+      WHERE item_id = $1 AND id = $2 AND ($3::boolean OR visitor = $4)`, [item.id, data.assignment ?? '', managed, visitor])
+    if (data.assignment && !existing) throw missing()
+    if (quantity && !managed) {
+      const { rows: [duplicate] } = await tx.query(`SELECT 1 FROM assignments
+        WHERE item_id = $1 AND visitor = $2 AND lower(name) = lower($3) AND id <> $4`, [item.id, visitor, name, existing?.id ?? ''])
+      if (duplicate) throw new HttpError(409, 'هذا الاسم مسجّل على الغرض. اختر الاسم من القائمة لتعديل كميته.')
+    }
     if (quantity > item.quantity - await assignedQuantity(tx, item.id, existing?.id)) throw conflict()
     if (!quantity) {
       if (existing) await tx.query('DELETE FROM assignments WHERE id = $1', [existing.id])
