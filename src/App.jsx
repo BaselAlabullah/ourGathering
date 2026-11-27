@@ -3,7 +3,7 @@ import {
   Archive, ArrowLeft, CalendarDays, Check, ChevronDown, ClipboardList, Clock3, Ellipsis, ExternalLink, House, ImagePlus,
   Images, KeyRound, ListChecks, MapPin, Package, Pencil, Plus, Share2, TentTree, Trash2, UserRound, UsersRound, X,
 } from 'lucide-react'
-import { api, assigned, dateLabel, fileUrl, itemPriorities, number, timeLabel } from './client.js'
+import { api, assigned, dateLabel, fileUrl, itemPriorities, number, outingPath, timeLabel } from './client.js'
 import { Dialog, DialogContent } from './Dialogs.jsx'
 
 function Header({ path, navigate, open, loading }) {
@@ -50,7 +50,7 @@ function OutingHeader({ details, open, share }) {
         <div className="hero-actions">
           {admin && <button type="button" className="icon-button destructive" aria-label="حذف الطلعة" title="حذف الطلعة" onClick={() => open({ kind: 'removeOuting' })}><Trash2 size={17} /></button>}
           {admin && <button type="button" className="icon-button" aria-label="تعديل الطلعة" title="تعديل الطلعة" onClick={() => open({ kind: 'outing', value: outing })}><Pencil size={17} /></button>}
-          <button type="button" className="button outline share-button" onClick={() => share(`/outing/${outing.token}`, 'رابط الطلعة')}><Share2 size={17} /> <span>مشاركة الرابط</span></button>
+          <button type="button" className="button outline share-button" onClick={() => share(outingPath(outing), 'رابط الطلعة')}><Share2 size={17} /> <span>مشاركة الرابط</span></button>
         </div>
       </div>
       {outing.notes && <p className="outing-note">{outing.notes}</p>}
@@ -172,7 +172,7 @@ function AlbumCard({ details, open }) {
 function ArchiveList({ outings, navigate }) {
   if (!outings.length) return <p className="panel archive-empty">بتظهر هنا الطلعات بعد ما يمرّ تاريخها.</p>
   return <ul className="panel archive-list">{outings.map((outing) => {
-    const href = `/outing/${outing.token}`
+    const href = outingPath(outing)
     return <li key={outing.token}>
       <a className="archive-row" href={href} onClick={(event) => navigate(event, href)}>
         <time className="archive-date" dateTime={outing.date}>
@@ -209,7 +209,7 @@ function HomePage({ summary, navigate, open }) {
       {summary.upcoming.length > 0 && <section className="welcome-upcoming" aria-labelledby="upcoming-title">
         <h2 id="upcoming-title"><CalendarDays size={17} /> الطلعات القادمة</h2>
         <ul className="upcoming-list">{summary.upcoming.map((outing) => {
-          const href = `/outing/${outing.token}`
+          const href = outingPath(outing)
           return <li key={outing.token}><a href={href} onClick={(event) => navigate(event, href)}>
             <span><strong>{outing.title}</strong><time dateTime={outing.date}>{dateLabel(outing.date)}</time></span>
             <ArrowLeft size={17} aria-hidden="true" />
@@ -257,9 +257,14 @@ export default function App() {
     const route = routeOf(path)
     try {
       const summary = await api('bootstrap', { demo: route.type === 'home' ? '1' : '0' }, undefined, signal)
-      const event = route.type === 'outing' ? await api('outing', { outing: route.token || '' }, undefined, signal) : null
-      if (revision === requestRevision.current && !signal?.aborted) {
-        setPage({ path, summary, event })
+      const event = route.type === 'outing' ? await api('outing', { outing: decodeURIComponent(route.token || '') }, undefined, signal) : null
+      if (revision === requestRevision.current && !signal?.aborted && window.location.pathname === path) {
+        const nextPath = event ? outingPath(event.outing) : path
+        if (nextPath !== path) {
+          window.history.replaceState(window.history.state, '', nextPath + window.location.search + window.location.hash)
+          setPath(nextPath)
+        }
+        setPage({ path: nextPath, summary, event })
         setProblem('')
       }
     } catch (error) {
@@ -328,7 +333,7 @@ export default function App() {
     const result = await api(op, {}, data)
     setDialog(null)
     let destination = path
-    if (op === 'saveOuting') destination = `/outing/${result.token}`
+    if (op === 'saveOuting') destination = outingPath(result)
     if (op === 'login' || op === 'removeOuting') destination = '/'
     if (destination !== path) go(destination)
     else if (result.outing) {
@@ -345,8 +350,8 @@ export default function App() {
         <div className="loading" role="status">جاري التحميل…</div>
       ) : path === '/archive' ? <ArchivePage summary={summary} navigate={navigate} /> : details ? (
         <>
-          {summary.upcoming.length > 1 && !details.outing.past && <label className="outing-selector">الطلعات القادمة <span><select value={details.outing.token} onChange={(event) => go(`/outing/${event.target.value}`)}>
-            {summary.upcoming.map((entry) => <option key={entry.token} value={entry.token}>{entry.title} · {dateLabel(entry.date)}</option>)}
+          {summary.upcoming.length > 1 && !details.outing.past && <label className="outing-selector">الطلعات القادمة <span><select value={outingPath(details.outing)} onChange={(event) => go(event.target.value)}>
+            {summary.upcoming.map((entry) => <option key={entry.token} value={outingPath(entry)}>{entry.title} · {dateLabel(entry.date)}</option>)}
           </select><ChevronDown size={16} /></span></label>}
           <OutingHeader details={details} open={setDialog} share={share} />
           <div className="dashboard">

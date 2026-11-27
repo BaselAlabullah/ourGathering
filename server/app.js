@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
-import { day, token } from './database.js'
+import { day, reserveOutingSlug, token } from './database.js'
 import { createStorage, mediaTypes } from './storage.js'
 
 class HttpError extends Error {
@@ -62,12 +62,15 @@ function googleMapsUrl(value) {
 }
 
 const tokenPattern = /^[a-f0-9]{48}$/
+const slugPattern = /^\d{4}-\d{2}-\d{2}-[\p{L}\p{N}-]{1,80}$/u
 const idPattern = /^[a-f0-9-]{36}$/
-const outingFields = 'token, title, date::text AS date, to_char(time, \'HH24:MI\') AS time, location, notes'
+const outingFields = 'outings.token, outing_slugs.slug, title, date::text AS date, to_char(time, \'HH24:MI\') AS time, location, notes'
+const outingsWithSlug = 'outings LEFT JOIN outing_slugs ON outing_slugs.outing_token = outings.token'
 
-async function findOuting(db, outingToken) {
-  if (!tokenPattern.test(outingToken)) throw missing()
-  const { rows: [outing] } = await db.query(`SELECT ${outingFields}, map_url, owner_visitor FROM outings WHERE token = $1`, [outingToken])
+async function findOuting(db, reference, allowSlug = false) {
+  const column = tokenPattern.test(reference) ? 'outings.token' : allowSlug && slugPattern.test(reference) ? 'outing_slugs.slug' : null
+  if (!column) throw missing()
+  const { rows: [outing] } = await db.query(`SELECT ${outingFields}, map_url, owner_visitor FROM ${outingsWithSlug} WHERE ${column} = $1`, [reference])
   if (!outing) throw missing()
   return { ...outing, past: outing.date < day() }
 }
@@ -78,7 +81,7 @@ async function summary(db, { admin, local, legacyLogin }) {
     SELECT ${outingFields},
       (SELECT count(*)::int FROM attendance WHERE outing_token = outings.token AND status = 'yes') AS attendees,
       (SELECT count(*)::int FROM media WHERE outing_token = outings.token AND ready) AS photos
-    FROM outings ORDER BY date, time, created_at
+    FROM ${outingsWithSlug} ORDER BY date, time, created_at
   `)
   return {
     admin, demo: local, today, legacyLogin,
@@ -109,15 +112,17 @@ async function saveOuting(db, data, { visitor, admin }) {
   const existing = data.outing ? await findOuting(db, data.outing) : null
   if (existing && !admin && existing.owner_visitor !== visitor) throw forbidden()
 
-  const values = [string(data.title, 90), dateInput(data.date), timeInput(data.time), string(data.location, 140), string(data.notes ?? '', 500, false)]
+  const title = string(data.title, 90)
+  const date = dateInput(data.date)
+  const values = [title, date, timeInput(data.time), string(data.location, 140), string(data.notes ?? '', 500, false)]
   const mapUrl = data.map_url === undefined ? null : googleMapsUrl(data.map_url)
   if (existing) {
     await db.query('UPDATE outings SET title=$1, date=$2, time=$3, location=$4, notes=$5, map_url=COALESCE($6, map_url) WHERE token=$7', [...values, mapUrl, existing.token])
-    return { token: existing.token }
+    return { token: existing.token, slug: existing.slug }
   }
 
   const outingToken = token()
-  await db.transaction(async (tx) => {
+  const slug = await db.transaction(async (tx) => {
     await tx.query('INSERT INTO outings (title, date, time, location, notes, map_url, token, owner_visitor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
       [...values, mapUrl ?? '', outingToken, visitor])
     if (data.copyFrom) {
@@ -128,8 +133,9 @@ async function saveOuting(db, data, { visitor, admin }) {
           [randomUUID(), outingToken, item.title, item.kind, item.priority, item.quantity])
       }
     }
+    return reserveOutingSlug(tx, outingToken, title, date)
   })
-  return { token: outingToken }
+  return { token: outingToken, slug }
 }
 
 async function removeOuting(db, outingToken, visitor, admin) {
@@ -279,7 +285,7 @@ export function createApp({ db, local = false, legacyKey = local ? 'local-demo' 
       }
 
       if (request.method === 'GET' && op === 'outing') {
-        const outing = await findOuting(database, url.searchParams.get('outing'))
+        const outing = await findOuting(database, url.searchParams.get('outing'), true)
         return json(await detail(database, outing, visitor, admin || outing.owner_visitor === visitor))
       }
 

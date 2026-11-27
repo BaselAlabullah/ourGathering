@@ -13,6 +13,10 @@ const schema = `
   );
   ALTER TABLE outings ADD COLUMN IF NOT EXISTS map_url text NOT NULL DEFAULT '';
   ALTER TABLE outings ADD COLUMN IF NOT EXISTS owner_visitor text;
+  CREATE TABLE IF NOT EXISTS outing_slugs (
+    slug text PRIMARY KEY,
+    outing_token text UNIQUE REFERENCES outings(token) ON DELETE SET NULL
+  );
   CREATE TABLE IF NOT EXISTS items (
     id text PRIMARY KEY,
     outing_token text NOT NULL REFERENCES outings(token) ON DELETE CASCADE,
@@ -63,6 +67,22 @@ const schema = `
 
 export const token = () => randomBytes(24).toString('hex')
 
+export async function reserveOutingSlug(tx, outingToken, title, date) {
+  const words = title.normalize('NFKC').toLowerCase().replace(/\p{M}+/gu, '')
+    .replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
+  const shortTitle = Array.from(words).slice(0, 60).join('').replace(/-$/, '') || 'طلعة'
+  const base = `${date}-${shortTitle}`
+  let slug = base
+  let suffix = 2
+
+  while (true) {
+    const { rows } = await tx.query(`INSERT INTO outing_slugs (slug, outing_token) VALUES ($1, $2)
+      ON CONFLICT (slug) DO NOTHING RETURNING slug`, [slug, outingToken])
+    if (rows.length) return slug
+    slug = `${base}-${suffix++}`
+  }
+}
+
 export function day(offset = 0) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -100,6 +120,9 @@ export async function initialize(db, shared = false) {
     if (shared) await tx.query('SELECT pg_advisory_xact_lock(561275031)')
     if (shared) await tx.query(schema)
     else await tx.exec(schema)
+    const { rows } = await tx.query(`SELECT o.token, o.title, o.date::text AS date FROM outings o
+      LEFT JOIN outing_slugs s ON s.outing_token = o.token WHERE s.slug IS NULL ORDER BY o.created_at, o.token`)
+    for (const outing of rows) await reserveOutingSlug(tx, outing.token, outing.title, outing.date)
   })
   return db
 }
@@ -129,6 +152,8 @@ export async function seedDemo(db) {
   await db.transaction(async (tx) => {
     for (const outing of outings) {
       await tx.query('INSERT INTO outings (token, title, date, time, location, notes) VALUES ($1, $2, $3, $4, $5, $6)', outing)
+      const [outingToken, title, date] = outing
+      await reserveOutingSlug(tx, outingToken, title, date)
     }
     for (const [title, kind, quantity, assignments] of list) {
       const item = randomUUID()

@@ -9,6 +9,10 @@ export function timeLabel(value) {
   return new Intl.DateTimeFormat('ar-SA', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(new Date(`2000-01-01T${value}:00Z`))
 }
 
+export function outingPath({ slug, token }) {
+  return `/outing/${encodeURIComponent(slug || token)}`
+}
+
 export function fileUrl(outing, id) {
   return `/api/app?${new URLSearchParams({ op: 'file', outing, id })}`
 }
