@@ -1,8 +1,8 @@
 import { createReadStream } from 'node:fs'
-import { mkdir, stat, writeFile } from 'node:fs/promises'
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
-import { BlobNotFoundError, head, issueSignedToken, presignUrl } from '@vercel/blob'
+import { BlobNotFoundError, del, head, issueSignedToken, presignUrl } from '@vercel/blob'
 
 export const mediaTypes = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
@@ -27,6 +27,9 @@ export function createStorage({ mediaRoot, blobToken }) {
       async confirmed(media) {
         const info = await stat(file(media)).catch(() => null)
         return info?.size === media.size
+      },
+      async remove(files) {
+        await Promise.all(files.map((media) => rm(file(media), { force: true })))
       },
       async read(media, range) {
         const headers = new Headers({ 'Content-Type': media.mime, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff' })
@@ -65,6 +68,7 @@ export function createStorage({ mediaRoot, blobToken }) {
 
   return {
     uploadUrl: (media) => signedUrl(media, 'put'),
+    remove: (files) => del(files.map(pathname), { token: blobToken, abortSignal: AbortSignal.timeout(4000) }),
     async confirmed(media) {
       try {
         const info = await head(pathname(media), { token: blobToken })

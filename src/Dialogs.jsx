@@ -225,6 +225,9 @@ export function DialogContent({ dialog, details, summary, submit, open, done }) 
     case 'removeClaim': return <Form danger title="إلغاء التكفّل" button="تأكيد الإلغاء" action={() => submit('assignment', { ...payload, quantity: 0 }, 'تم إلغاء التكفّل')}>
       <p className="form-description">ترجع الكمية للقائمة وتكون متاحة للتكفّل.</p>
     </Form>
+    case 'removeOuting': return <Form danger title="حذف الطلعة" button="حذف الطلعة نهائيًا" action={() => submit('removeOuting', { outing }, 'تم حذف الطلعة')}>
+      <p className="form-description">بتنحذف «{details.outing.title}» مع قائمة الأغراض والحضور والألبوم.</p>
+    </Form>
     case 'removeItem': {
       const noun = item.kind === 'role' ? 'الدور' : 'الغرض'
       return <Form danger title={`حذف ${noun}`} button={`حذف ${noun}`} action={() => submit('removeItem', { id: item.id, outing }, `تم حذف ${noun}`)}>

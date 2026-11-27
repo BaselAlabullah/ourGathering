@@ -47,9 +47,17 @@ const schema = `
     ready boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now()
   );
+  CREATE TABLE IF NOT EXISTS media_deletions (
+    id text PRIMARY KEY,
+    outing_token text NOT NULL,
+    mime text NOT NULL,
+    due_at timestamptz NOT NULL DEFAULT now(),
+    recheck_at timestamptz
+  );
   CREATE INDEX IF NOT EXISTS items_outing_idx ON items (outing_token);
   CREATE INDEX IF NOT EXISTS assignments_item_visitor_idx ON assignments (item_id, visitor);
   CREATE INDEX IF NOT EXISTS media_outing_idx ON media (outing_token);
+  CREATE INDEX IF NOT EXISTS media_deletions_due_idx ON media_deletions (due_at);
   CREATE INDEX IF NOT EXISTS outings_owner_idx ON outings (owner_visitor);
 `
 

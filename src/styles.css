@@ -113,6 +113,8 @@ svg { flex-shrink: 0; }
 .hero-actions { display: flex; align-items: flex-start; gap: 8px; flex: 0 0 auto; }
 .hero-actions .button, .hero-actions .icon-button { background: var(--surface-muted); border-color: var(--border); color: var(--accent); }
 .hero-actions .button:hover, .hero-actions .icon-button:hover { background: var(--surface); }
+.hero-actions .destructive { color: #8f2828; }
+.hero-actions .destructive:hover { background: #fcf0ef; }
 .outing-note { font-size: 14px; color: var(--muted); padding-block-start: 12px; border-block-start: 1px solid var(--border); margin-block-start: 16px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .outing-selector { display: flex; align-items: center; gap: 11px; font-size: 14px; margin-block-end: 14px; font-weight: 650; }
 .outing-selector > span { position: relative; max-inline-size: 100%; }

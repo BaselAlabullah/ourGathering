@@ -132,6 +132,32 @@ async function saveOuting(db, data, { visitor, admin }) {
   return { token: outingToken }
 }
 
+async function removeOuting(db, outingToken, visitor, admin) {
+  if (!tokenPattern.test(outingToken)) throw missing()
+  await db.transaction(async (tx) => {
+    const { rows: [outing] } = await tx.query('SELECT owner_visitor FROM outings WHERE token = $1 FOR UPDATE', [outingToken])
+    if (!outing) return
+    if (!admin && outing.owner_visitor !== visitor) throw forbidden()
+
+    // Recheck after previously issued upload URLs and in-flight uploads have had time to finish.
+    await tx.query(`INSERT INTO media_deletions (id, outing_token, mime, recheck_at)
+      SELECT id, outing_token, mime, now() + interval '10 minutes' FROM media WHERE outing_token = $1`, [outingToken])
+    await tx.query('DELETE FROM outings WHERE token = $1', [outingToken])
+  })
+}
+
+async function purgeDeletedMedia(db, storage) {
+  await db.transaction(async (tx) => {
+    const { rows } = await tx.query(`SELECT id, outing_token, mime FROM media_deletions
+      WHERE due_at <= now() ORDER BY due_at LIMIT 25 FOR UPDATE SKIP LOCKED`)
+    if (!rows.length) return
+    await storage.remove(rows)
+    const ids = rows.map((media) => media.id)
+    await tx.query('DELETE FROM media_deletions WHERE id = ANY($1::text[]) AND recheck_at IS NULL', [ids])
+    await tx.query('UPDATE media_deletions SET due_at = recheck_at, recheck_at = NULL WHERE id = ANY($1::text[])', [ids])
+  })
+}
+
 async function lockItem(tx, outing, id) {
   const { rows: [item] } = await tx.query('SELECT id, kind, priority, quantity FROM items WHERE outing_token = $1 AND id = $2 FOR UPDATE', [outing.token, id])
   if (!item) throw missing()
@@ -203,6 +229,17 @@ const cookieMaxAge = 60 * 60 * 24 * 365
 export function createApp({ db, local = false, legacyKey = local ? 'local-demo' : '', mediaRoot, blobToken }) {
   const storage = createStorage({ mediaRoot, blobToken })
   let connected
+  let nextCleanup = 0
+  async function cleanup(database, immediate = false) {
+    if ((!local && !blobToken) || (!immediate && Date.now() < nextCleanup)) return
+    nextCleanup = Date.now() + 30_000
+    try {
+      await purgeDeletedMedia(database, storage)
+    } catch (error) {
+      console.error('Gathering media cleanup failed', error.code || error.name)
+    }
+  }
+
   const connect = () => {
     connected ??= Promise.resolve().then(() => typeof db === 'function' ? db() : db).catch((error) => {
       connected = undefined
@@ -238,6 +275,7 @@ export function createApp({ db, local = false, legacyKey = local ? 'local-demo' 
           admin = true
           setCookie('gathering_admin', adminCookie)
         }
+        await cleanup(database)
         return json(await getSummary())
       }
 
@@ -275,6 +313,11 @@ export function createApp({ db, local = false, legacyKey = local ? 'local-demo' 
       }
       if (op === 'saveOuting') {
         return json(await saveOuting(database, data, { visitor, admin }))
+      }
+      if (op === 'removeOuting') {
+        await removeOuting(database, data.outing, visitor, admin)
+        await cleanup(database, true)
+        return json({ ok: true })
       }
 
       const outing = await findOuting(database, data.outing)

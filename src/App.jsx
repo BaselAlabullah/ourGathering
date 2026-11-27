@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Archive, ArrowLeft, CalendarDays, Check, ChevronDown, ClipboardList, Clock3, Ellipsis, ExternalLink, House, ImagePlus,
-  Images, KeyRound, ListChecks, MapPin, Package, Pencil, Plus, Share2, TentTree, UserRound, UsersRound, X,
+  Images, KeyRound, ListChecks, MapPin, Package, Pencil, Plus, Share2, TentTree, Trash2, UserRound, UsersRound, X,
 } from 'lucide-react'
 import { api, assigned, dateLabel, fileUrl, itemPriorities, number, timeLabel } from './client.js'
 import { Dialog, DialogContent } from './Dialogs.jsx'
@@ -48,6 +48,7 @@ function OutingHeader({ details, open, share }) {
           </div>
         </div>
         <div className="hero-actions">
+          {admin && <button type="button" className="icon-button destructive" aria-label="حذف الطلعة" title="حذف الطلعة" onClick={() => open({ kind: 'removeOuting' })}><Trash2 size={17} /></button>}
           {admin && <button type="button" className="icon-button" aria-label="تعديل الطلعة" title="تعديل الطلعة" onClick={() => open({ kind: 'outing', value: outing })}><Pencil size={17} /></button>}
           <button type="button" className="button outline share-button" onClick={() => share(`/outing/${outing.token}`, 'رابط الطلعة')}><Share2 size={17} /> <span>مشاركة الرابط</span></button>
         </div>
@@ -326,7 +327,9 @@ export default function App() {
   async function submit(op, data, message) {
     const result = await api(op, {}, data)
     setDialog(null)
-    const destination = op === 'saveOuting' ? `/outing/${result.token}` : op === 'login' ? '/' : path
+    let destination = path
+    if (op === 'saveOuting') destination = `/outing/${result.token}`
+    if (op === 'login' || op === 'removeOuting') destination = '/'
     if (destination !== path) go(destination)
     else if (result.outing) {
       ++requestRevision.current
