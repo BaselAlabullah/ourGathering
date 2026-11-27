@@ -191,7 +191,7 @@ function ArchiveList({ outings, navigate, empty }) {
 }
 
 const emptyArchive = 'بتظهر هنا الطلعات بعد ما يمرّ تاريخها.'
-const inviteForArchive = 'افتح رابط القروب من الواتساب لتصفح الطلعات السابقة.'
+const inviteForArchive = 'افتح رابط القروب على هذا الجهاز عشان تظهر لك الطلعات القادمة والسابقة.'
 
 function ArchivePage({ summary, navigate }) {
   const hasAccess = summary.admin || summary.group || summary.upcoming.length > 0
@@ -201,7 +201,7 @@ function ArchivePage({ summary, navigate }) {
   </section>
 }
 
-function HomePage({ summary, navigate, open }) {
+function HomePage({ summary, navigate, open, shareGroup }) {
   const hasAccess = summary.admin || summary.group || summary.upcoming.length > 0
   const recent = summary.archive.slice(0, 5)
   return <>
@@ -209,9 +209,14 @@ function HomePage({ summary, navigate, open }) {
       <div className="welcome-content">
         <h1 id="welcome-title">حيّاكم في طلعتنا</h1>
         <p>نسّقوا طلعتكم الجاية وارجعوا لصور ومقاطع الطلعات السابقة.</p>
-        <button type="button" className="button primary welcome-create" onClick={() => open({ kind: 'outing' })}>
-          <Plus size={19} /> إنشاء طلعة جديدة
-        </button>
+        <div className="welcome-actions">
+          <button type="button" className="button primary welcome-create" onClick={() => open({ kind: 'outing' })}>
+            <Plus size={19} /> إنشاء طلعة جديدة
+          </button>
+          {summary.groupToken && <button type="button" className="button outline group-share" onClick={shareGroup}>
+            <Share2 size={17} /> مشاركة رابط القروب
+          </button>}
+        </div>
       </div>
       {summary.upcoming.length > 0 && <section className="welcome-upcoming" aria-labelledby="upcoming-title">
         <h2 id="upcoming-title"><CalendarDays size={17} /> الطلعات القادمة</h2>
@@ -316,8 +321,16 @@ export default function App() {
     noticeTimer.current = window.setTimeout(() => setNotice(''), 3200)
   }
 
-  async function share(relative, title) {
+  async function share(relative, title, native = false) {
     const link = new URL(relative, window.location.origin).href
+    if (native && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title, url: link })
+        return
+      } catch (error) {
+        if (error?.name === 'AbortError') return
+      }
+    }
     try {
       await navigator.clipboard.writeText(link)
       toast('تم نسخ الرابط')
@@ -329,6 +342,9 @@ export default function App() {
   const state = page?.path === path ? page : null
   const details = state?.event
   const summary = state?.summary
+  const manageLogin = path === '/manage' && summary?.legacyLogin && !summary.admin
+  const isHome = !details && path !== '/archive' && !manageLogin
+  const shareGroup = () => share(`/group/${summary.groupToken}`, 'رابط القروب والأرشيف', true)
 
   async function submit(op, data, message) {
     const result = await api(op, {}, data)
@@ -358,9 +374,9 @@ export default function App() {
             <aside className="side-column"><AttendanceCard details={details} open={setDialog} /><AlbumCard details={details} open={setDialog} /></aside>
           </div>
         </>
-      ) : path === '/manage' && summary.legacyLogin && !summary.admin ? <ManagePage open={setDialog} /> : <HomePage summary={summary} navigate={navigate} open={setDialog} />}
-      {summary?.groupToken && <footer className="footer">
-        <button type="button" className="button text-button" onClick={() => share(`/group/${summary.groupToken}`, 'رابط القروب والأرشيف')}><Link2 size={17} /> نسخ رابط القروب والأرشيف</button>
+      ) : manageLogin ? <ManagePage open={setDialog} /> : <HomePage summary={summary} navigate={navigate} open={setDialog} shareGroup={shareGroup} />}
+      {(summary?.demo || (summary?.groupToken && !isHome)) && <footer className="footer">
+        {summary.groupToken && !isHome && <button type="button" className="button text-button" onClick={() => share(`/group/${summary.groupToken}`, 'رابط القروب والأرشيف')}><Link2 size={17} /> نسخ رابط القروب والأرشيف</button>}
         {summary.demo && <span>معاينة · بيانات تجريبية</span>}
       </footer>}
     </main>

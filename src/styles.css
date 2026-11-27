@@ -75,7 +75,9 @@ svg { flex-shrink: 0; }
 .welcome-hero:not(:has(.welcome-upcoming)) { grid-template-columns: 1fr; }
 .welcome-content h1 { font-size: clamp(30px, 4.2vw, 46px); font-weight: 850; line-height: 1.38; }
 .welcome-content p { color: var(--muted); font-size: 16px; margin-block: 8px 20px; }
+.welcome-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .welcome-create { min-block-size: 46px; padding-inline: 17px; }
+.group-share { min-block-size: 46px; }
 .welcome-upcoming {
   min-inline-size: 0;
   align-self: stretch;
