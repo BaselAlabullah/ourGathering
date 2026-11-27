@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Archive, ArrowLeft, CalendarDays, Check, ChevronDown, ClipboardList, Clock3, Ellipsis, ExternalLink, House, ImagePlus,
-  Images, KeyRound, ListChecks, MapPin, Package, Pencil, Plus, Share2, TentTree, Trash2, UserRound, UsersRound, X,
+  Images, KeyRound, MapPin, Pencil, Plus, Share2, TentTree, Trash2, UsersRound, X,
 } from 'lucide-react'
 import { api, assigned, dateLabel, fileUrl, itemPriorities, number, outingPath, timeLabel } from './client.js'
 import { Dialog, DialogContent } from './Dialogs.jsx'
@@ -62,34 +62,29 @@ function ItemRow({ item, admin, open }) {
   const remaining = item.quantity - assigned(item)
   const full = remaining === 0
   const priority = itemPriorities[item.priority]
+  const showRemaining = !full && item.quantity > 1
   return (
     <li className="item-row">
-      <div className={`item-indicator ${full ? 'complete' : remaining < item.quantity ? 'partial' : ''}`} aria-hidden="true">
-        {full ? <Check size={16} strokeWidth={2.35} /> : item.kind === 'role' ? <UserRound size={16} /> : <Package size={16} />}
-      </div>
       <div className="item-info">
         <span className="item-label">
           <span className="item-name">{item.title}</span>
           {priority && <span className={`item-priority ${item.priority}`}>{priority}</span>}
         </span>
-        <span className="item-caption">
+        {(showRemaining || item.assignments.length > 0) && <span className="item-caption">
+          {showRemaining && <span className="item-remaining">باقي {number(remaining)}</span>}
           {item.assignments.map((assignment) => {
             const { id, name, quantity, mine } = assignment
             const label = item.quantity > 1 ? `${name} (${number(quantity)})` : name
             return mine ? <button key={id} type="button" className="assignment-name assignment-edit"
               aria-label={`تعديل تكفّل ${name}`} onClick={() => open({ kind: 'claim', item, assignment })}>
-              {label}<Pencil size={12} />
+              <span>{label}</span><Pencil size={12} aria-hidden="true" />
             </button> : <span key={id} className="assignment-name">{label}</span>
           })}
-          {!item.assignments.length && <span>ما تكفّل فيه أحد</span>}
-        </span>
+        </span>}
       </div>
       <div className="item-actions">
-        {item.quantity > 1 && <span className={`quantity ${full ? 'done' : ''}`}>{full ? `${number(item.quantity)} من ${number(item.quantity)}` : `باقي ${number(remaining)}`}</span>}
-        {!full && <button type="button" className="button claim" onClick={() => open({ kind: 'claim', item })}>
-          <Plus size={15} /> <span>أتكفّل</span>
-        </button>}
-        {full && <span className="item-complete">مكتمل</span>}
+        {full ? <span className="item-complete"><Check size={15} aria-hidden="true" /> مكتمل</span> :
+          <button type="button" className="button claim" onClick={() => open({ kind: 'claim', item })}>أتكفّل</button>}
         {admin && <button type="button" className="item-menu" aria-label={`إدارة ${item.title}`} title={`إدارة ${item.title}`} onClick={() => open({ kind: 'itemMenu', item })}><Ellipsis size={19} /></button>}
       </div>
     </li>
@@ -97,40 +92,40 @@ function ItemRow({ item, admin, open }) {
 }
 
 function Checklist({ details, open }) {
-  const [filter, setFilter] = useState('all')
+  const [filter, setFilter] = useState('remaining')
   const { items, admin } = details
-  const complete = items.filter((item) => assigned(item) === item.quantity).length
-  const filters = [['all', 'كل الأغراض', items.length], ['remaining', 'المتبقي', items.length - complete], ['mine', 'عليّ', items.filter((item) => item.assignments.some((assignment) => assignment.mine)).length]]
-  const visible = items.filter((item) => filter === 'all' || (filter === 'remaining' ? assigned(item) < item.quantity : item.assignments.some((assignment) => assignment.mine)))
-  const sections = [['supply', 'الأغراض', Package], ['role', 'الأدوار', UserRound]]
+  const completed = items.filter((item) => assigned(item) === item.quantity)
+  const filters = [
+    { id: 'remaining', label: 'المتبقي', results: items.filter((item) => assigned(item) < item.quantity), empty: 'كل الأغراض مكتملة.' },
+    { id: 'completed', label: 'المكتملة', results: completed, empty: 'ما فيه أغراض مكتملة للحين.' },
+    { id: 'mine', label: 'عليّ', results: items.filter((item) => item.assignments.some((assignment) => assignment.mine)), empty: 'الأغراض اللي تتكفّل بها من هذا الجهاز تظهر هنا.' },
+    { id: 'all', label: 'الكل', results: items },
+  ]
+  const { results: visible, empty } = filters.find(({ id }) => id === filter)
+  const sections = [['supply', 'الأغراض'], ['role', 'الأدوار']]
   return (
     <section className="panel checklist" aria-labelledby="list-title">
       <div className="panel-heading">
         <div className="heading-with-icon">
           <span className="section-icon"><ClipboardList size={21} /></span>
-          <div><h2 id="list-title">قائمة الطلعة</h2><p>{number(complete)} من {number(items.length)} أغراض مكتملة</p></div>
+          <div><h2 id="list-title">قائمة الطلعة</h2><p>{number(completed.length)} من {number(items.length)} أغراض مكتملة</p></div>
         </div>
         {admin && <button className="button outline compact" type="button" onClick={() => open({ kind: 'item' })}><Plus size={16} /> إضافة غرض</button>}
       </div>
-      <progress aria-label="نسبة اكتمال الأغراض" max={items.length || 1} value={complete} />
-      <div className="filters" aria-label="فلترة الأغراض">
-        {filters.map(([id, label, count]) => <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label} <span>{number(count)}</span></button>)}
+      <progress aria-label="نسبة اكتمال الأغراض" max={items.length || 1} value={completed.length} />
+      <div className="filters" role="group" aria-label="فلترة الأغراض">
+        {filters.map(({ id, label, results }) => <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label} <span>{number(results.length)}</span></button>)}
       </div>
-      {sections.map(([id, label, Icon]) => {
+      {sections.map(([id, label]) => {
         const rows = visible.filter((item) => item.kind === id)
-        const canAddRole = id === 'role' && admin && filter === 'all'
-        if (!rows.length && !canAddRole) return null
+        if (!rows.length) return null
         return <section className="item-section" key={id}>
-          <div className="item-section-heading">
-            <h3><Icon size={16} />{label}</h3>
-            {canAddRole && <button className="button text-button role-add" type="button" onClick={() => open({ kind: 'item', itemKind: 'role' })}><Plus size={15} /> إضافة دور</button>}
-          </div>
-          {rows.length > 0 && <ul className="item-list">{rows.map((item) => <ItemRow key={item.id} item={item} admin={admin} open={open} />)}</ul>}
+          <h3>{label}</h3>
+          <ul className="item-list">{rows.map((item) => <ItemRow key={item.id} item={item} admin={admin} open={open} />)}</ul>
         </section>
       })}
-      {!visible.length && <div className="empty-inline"><ListChecks size={24} />
-        <p>{!items.length ? 'القائمة فاضية حاليًا.' : filter === 'mine' ? 'الأغراض اللي تتكفّل بها من هذا الجهاز تظهر هنا.' : 'كل الأغراض مكتملة.'}</p>
-      </div>}
+      {!visible.length && <p className="empty-inline">{items.length ? empty : 'القائمة فاضية حاليًا.'}</p>}
+      {admin && (filter === 'remaining' || filter === 'all') && <button className="button text-button role-add" type="button" onClick={() => open({ kind: 'item', itemKind: 'role' })}><Plus size={15} /> إضافة دور</button>}
     </section>
   )
 }
