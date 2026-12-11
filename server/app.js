@@ -66,6 +66,7 @@ const slugPattern = /^\d{4}-\d{2}-\d{2}-[\p{L}\p{N}-]{1,80}$/u
 const idPattern = /^[a-f0-9-]{36}$/
 const outingFields = 'outings.token, outing_slugs.slug, title, date::text AS date, to_char(time, \'HH24:MI\') AS time, location, notes'
 const outingsWithSlug = 'outings LEFT JOIN outing_slugs ON outing_slugs.outing_token = outings.token'
+const defaultSupplies = ['ماي شرب', 'ماي غسيل وصابون', 'شاي', 'قهوة', 'حلا', 'اغراض الطبخ']
 
 async function findOuting(db, reference, allowSlug = false) {
   const column = tokenPattern.test(reference) ? 'outings.token' : allowSlug && slugPattern.test(reference) ? 'outing_slugs.slug' : null
@@ -127,12 +128,21 @@ async function saveOuting(db, data, { visitor, admin }) {
       [...values, mapUrl ?? '', outingToken, visitor])
     if (data.copyFrom) {
       const source = await findOuting(tx, data.copyFrom)
-      const { rows } = await tx.query('SELECT title, kind, priority, quantity FROM items WHERE outing_token = $1 ORDER BY sort_order', [source.token])
-      for (const item of rows) {
-        await tx.query('INSERT INTO items (id, outing_token, title, kind, priority, quantity) VALUES ($1,$2,$3,$4,$5,$6)',
-          [randomUUID(), outingToken, item.title, item.kind, item.priority, item.quantity])
-      }
+      await tx.query(`
+        INSERT INTO items (id, outing_token, title, kind, priority, quantity)
+        SELECT gen_random_uuid()::text, $1, title, kind, priority, quantity
+        FROM items WHERE outing_token = $2 ORDER BY sort_order
+      `, [outingToken, source.token])
     }
+    await tx.query(`
+      INSERT INTO items (id, outing_token, title, kind, quantity)
+      SELECT gen_random_uuid()::text, $1, supply.title, 'supply', 1
+      FROM unnest($2::text[]) WITH ORDINALITY AS supply(title, position)
+      WHERE NOT EXISTS (
+        SELECT 1 FROM items WHERE outing_token = $1 AND kind = 'supply' AND title = supply.title
+      )
+      ORDER BY supply.position
+    `, [outingToken, defaultSupplies])
     return reserveOutingSlug(tx, outingToken, title, date)
   })
   return { token: outingToken, slug }
@@ -336,7 +346,7 @@ export function createApp({ db, local = false, legacyKey = local ? 'local-demo' 
           break
         }
         case 'saveItem':
-          if (!canManage) throw forbidden()
+          if (data.id && !canManage) throw forbidden()
           await saveItem(database, outing, data)
           break
         case 'removeItem':

@@ -110,7 +110,7 @@ function Checklist({ details, open }) {
           <span className="section-icon"><ClipboardList size={21} /></span>
           <div><h2 id="list-title">قائمة الطلعة</h2><p>{number(completed.length)} من {number(items.length)} أغراض مكتملة</p></div>
         </div>
-        {admin && <button className="button outline compact" type="button" onClick={() => open({ kind: 'item' })}><Plus size={16} /> إضافة غرض</button>}
+        <button className="button outline compact" type="button" onClick={() => open({ kind: 'item' })}><Plus size={16} /> إضافة غرض</button>
       </div>
       <progress aria-label="نسبة اكتمال الأغراض" max={items.length || 1} value={completed.length} />
       <div className="filters" role="group" aria-label="فلترة الأغراض">
@@ -125,7 +125,7 @@ function Checklist({ details, open }) {
         </section>
       })}
       {!visible.length && <p className="empty-inline">{items.length ? empty : 'القائمة فاضية حاليًا.'}</p>}
-      {admin && (filter === 'remaining' || filter === 'all') && <button className="button text-button role-add" type="button" onClick={() => open({ kind: 'item', itemKind: 'role' })}><Plus size={15} /> إضافة دور</button>}
+      {(filter === 'remaining' || filter === 'all') && <button className="button text-button role-add" type="button" onClick={() => open({ kind: 'item', itemKind: 'role' })}><Plus size={15} /> إضافة دور</button>}
     </section>
   )
 }
@@ -314,7 +314,7 @@ export default function App() {
   }
 
   async function share(relative, title) {
-    const link = new URL(relative, window.location.origin).href
+    const link = decodeURI(new URL(relative, window.location.origin).href)
     try {
       await navigator.clipboard.writeText(link)
       toast('تم نسخ الرابط')

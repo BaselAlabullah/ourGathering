@@ -53,7 +53,7 @@ function OutingForm({ value, summary, submit }) {
     </label>
     <label>ملاحظات <small>اختياري</small><textarea name="notes" rows="2" maxLength="500" defaultValue={value?.notes} /></label>
     {!value && templates.length > 0 && <label>نسخ قائمة الأغراض والأدوار<select name="copyFrom" defaultValue="">
-      <option value="">ابدأ بقائمة جديدة</option>
+      <option value="">ابدأ بالأغراض الأساسية فقط</option>
       {templates.map((entry) => <option value={entry.token} key={entry.token}>{entry.title} · {dateLabel(entry.date)}</option>)}
     </select></label>}
   </Form>
