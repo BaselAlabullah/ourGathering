@@ -80,7 +80,8 @@ async function summary(db, { admin, local, legacyLogin }) {
   const today = day()
   const { rows } = await db.query(`
     SELECT ${outingFields},
-      (SELECT count(*)::int FROM attendance WHERE outing_token = outings.token AND status = 'yes') AS attendees,
+      (SELECT count(*)::int FROM attendance WHERE outing_token = outings.token AND status = 'yes')
+        + (SELECT count(*)::int FROM guests WHERE outing_token = outings.token) AS attendees,
       (SELECT count(*)::int FROM media WHERE outing_token = outings.token AND ready) AS photos
     FROM ${outingsWithSlug} ORDER BY date, time, created_at
   `)
@@ -101,11 +102,14 @@ async function detail(db, { owner_visitor: _owner, ...outing }, visitor, admin) 
     WHERE items.outing_token = $1 GROUP BY items.id ORDER BY items.sort_order
   `, [outing.token, visitor])
   const { rows: attendance } = await db.query(`
-    SELECT name, status, visitor = $2 AS mine FROM attendance
-    WHERE outing_token = $1 ORDER BY name
-  `, [outing.token, visitor])
+    SELECT name, status, visitor = $2 AS mine, NULL AS guest_id, false AS can_remove
+    FROM attendance WHERE outing_token = $1
+    UNION ALL
+    SELECT name, 'yes', false, id, (added_by = $2 OR $3::boolean) AND NOT $4::boolean
+    FROM guests WHERE outing_token = $1
+    ORDER BY name, guest_id
+  `, [outing.token, visitor, admin, outing.past])
   const { rows: media } = await db.query('SELECT id, filename, mime FROM media WHERE outing_token = $1 AND ready ORDER BY created_at DESC', [outing.token])
-  attendance.forEach((entry) => { entry.mine = Boolean(entry.mine) })
   return { outing, items, media, attendance, admin }
 }
 
@@ -337,6 +341,9 @@ export function createApp({ db, local = false, legacyKey = local ? 'local-demo' 
 
       const outing = await findOuting(database, data.outing)
       const canManage = admin || outing.owner_visitor === visitor
+      if (outing.past && ['attendance', 'addGuest', 'removeGuest'].includes(op)) {
+        throw new HttpError(409, 'انتهت الطلعة وأُغلق تسجيل الحضور.')
+      }
       switch (op) {
         case 'attendance': {
           const name = string(data.name, 60)
@@ -345,12 +352,20 @@ export function createApp({ db, local = false, legacyKey = local ? 'local-demo' 
             ON CONFLICT (outing_token, visitor) DO UPDATE SET name = excluded.name, status = excluded.status`, [outing.token, visitor, name, status])
           break
         }
+        case 'addGuest':
+          await database.query('INSERT INTO guests (id, outing_token, added_by, name) VALUES ($1,$2,$3,$4)',
+            [randomUUID(), outing.token, visitor, string(data.name, 60)])
+          break
+        case 'removeGuest': {
+          const { rows } = await database.query(`DELETE FROM guests WHERE outing_token = $1 AND id = $2
+            AND (added_by = $3 OR $4::boolean) RETURNING id`, [outing.token, data.id, visitor, canManage])
+          if (!rows.length) throw missing()
+          break
+        }
         case 'saveItem':
-          if (data.id && !canManage) throw forbidden()
           await saveItem(database, outing, data)
           break
         case 'removeItem':
-          if (!canManage) throw forbidden()
           await database.query('DELETE FROM items WHERE outing_token = $1 AND id = $2', [outing.token, data.id])
           break
         case 'assignment':

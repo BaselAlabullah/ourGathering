@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, Check, ImagePlus, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, ImagePlus, Pencil, Play, Plus, Trash2, UserRound, UserRoundPlus, X } from 'lucide-react'
 import { assigned, dateLabel, fileUrl, itemPriorities, number, upload } from './client.js'
 
 export function Dialog({ children, close }) {
   const ref = useRef(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current
     dialog.showModal()
     return () => { if (dialog.open) dialog.close() }
@@ -147,14 +147,14 @@ function ClaimForm({ item, assignment, outing, managed, attendance, submit, open
   </Form>
 }
 
-function ItemMenu({ item, open }) {
+function ItemMenu({ item, open, admin }) {
   const noun = item.kind === 'role' ? 'الدور' : 'الغرض'
   return <section className="form">
     <h2 id="dialog-title">{item.title}</h2>
     <div className="dialog-list">
       <button type="button" className="button outline" onClick={() => open({ kind: 'item', item })}><Pencil size={16} /> تعديل {noun}</button>
-      {assigned(item) < item.quantity && <button type="button" className="button outline" onClick={() => open({ kind: 'managedClaim', item })}><Plus size={17} /> تعيين مسؤول</button>}
-      {item.assignments.map((assignment) => <button key={assignment.id} type="button" className="button outline" onClick={() => open({ kind: 'managedClaim', item, assignment })}>
+      {admin && assigned(item) < item.quantity && <button type="button" className="button outline" onClick={() => open({ kind: 'managedClaim', item })}><Plus size={17} /> تعيين مسؤول</button>}
+      {admin && item.assignments.map((assignment) => <button key={assignment.id} type="button" className="button outline" onClick={() => open({ kind: 'managedClaim', item, assignment })}>
         <UserRound size={16} /> {assignment.name}{item.quantity > 1 && ` (${number(assignment.quantity)})`} <Pencil size={14} className="list-tail" />
       </button>)}
       <button type="button" className="button text-button destructive" onClick={() => open({ kind: 'removeItem', item })}><Trash2 size={16} /> حذف {noun}</button>
@@ -162,13 +162,20 @@ function ItemMenu({ item, open }) {
   </section>
 }
 
-function Attendees({ details }) {
+function Attendees({ details, open }) {
   const coming = details.attendance.filter((entry) => entry.status === 'yes')
   const absent = details.attendance.filter((entry) => entry.status === 'no')
   return <section className="form">
     <h2 id="dialog-title">الحضور</h2>
+    {details.outing.past ? <p className="form-description">انتهت الطلعة وأُغلق تسجيل الحضور.</p> :
+      <button type="button" className="button outline" onClick={() => open({ kind: 'addGuest' })}><UserRoundPlus size={16} /> إضافة ضيف</button>}
     <h3>أكدوا الحضور <span>{number(coming.length)}</span></h3>
-    {coming.length ? <ul className="name-list">{coming.map((entry, index) => <li key={index}><UserRound size={16} /> {entry.name}</li>)}</ul> : <p className="form-description">ما أحد أكّد حضوره إلى الآن.</p>}
+    {coming.length ? <ul className="name-list">{coming.map((entry, index) => <li key={entry.guest_id || index}>
+      <UserRound size={16} /> <bdi>{entry.name}</bdi>
+      {entry.guest_id && <span className="guest-label">ضيف</span>}
+      {!details.outing.past && entry.can_remove && <button type="button" className="button text-button destructive list-tail"
+        aria-label={`حذف الضيف ${entry.name}`} onClick={() => open({ kind: 'removeGuest', value: entry })}><Trash2 size={16} /></button>}
+    </li>)}</ul> : <p className="form-description">ما أحد أكّد حضوره إلى الآن.</p>}
     {absent.length > 0 && <><h3>اعتذروا <span>{number(absent.length)}</span></h3><ul className="name-list">
       {absent.map((entry, index) => <li key={index}><UserRound size={16} /> {entry.name}</li>)}
     </ul></>}
@@ -218,37 +225,103 @@ function UploadForm({ outing, done }) {
   </form>
 }
 
+function MediaPreview({ file, src, active }) {
+  const video = useRef(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const player = video.current
+    return () => player?.pause()
+  }, [active])
+
+  if (failed) return <p>تعذّرت معاينة الملف. تقدر تحمّله من زر التحميل.</p>
+  if (file.mime.startsWith('video/')) {
+    return <video ref={video} src={src} aria-label={file.filename} controls playsInline preload="metadata" onError={() => setFailed(true)} />
+  }
+  return <img src={src} alt={file.filename} draggable="false" onError={() => setFailed(true)} />
+}
+
 function Gallery({ details, selected }) {
-  const [selection, setSelection] = useState(selected || details.media[0]?.id)
-  const [failed, setFailed] = useState(null)
-  const current = details.media.find((file) => file.id === selection)
-  const src = current ? fileUrl(details.outing.token, current.id) : null
-  return <section className="form">
-    <h2 id="dialog-title">ألبوم الطلعة</h2>
-    {current && <div className="gallery-preview">
-      {failed === current.id ? <p className="form-description">تعذّرت معاينة الملف. تقدر تحمّله من الرابط أدناه.</p> :
-        current.mime.startsWith('video/') ? <video key={current.id} src={src} controls playsInline preload="metadata" onError={() => setFailed(current.id)} /> :
-          <img key={current.id} src={src} alt={current.filename} onError={() => setFailed(current.id)} />}
-      <a href={src} download={current.filename} target="_blank" rel="noreferrer" className="button text-button"><ArrowDownToLine size={16} /> تحميل الملف</a>
+  // Keep the swipe order stable if a background refresh brings in new uploads.
+  const [media] = useState(details.media)
+  const start = Math.max(0, media.findIndex(file => file.id === selected))
+  const [index, setIndex] = useState(start)
+  const track = useRef(null)
+  const strip = useRef(null)
+  const current = media[index]
+  const url = file => fileUrl(details.outing.token, file.id)
+
+  // The first slide is at the right edge in the Arabic layout.
+  function goTo(position, behavior = 'auto') {
+    const viewport = track.current
+    viewport.scrollTo({ left: -position * viewport.clientWidth, behavior })
+  }
+
+  useEffect(() => {
+    goTo(start, 'instant')
+  }, [start])
+
+  useEffect(() => {
+    strip.current?.children[index].scrollIntoView({ block: 'nearest', inline: 'center' })
+    function navigate(event) {
+      if (event.target.tagName === 'VIDEO' || event.altKey || event.metaKey || event.ctrlKey) return
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      event.preventDefault()
+      goTo(index + (event.key === 'ArrowLeft' ? 1 : -1))
+    }
+    window.addEventListener('keydown', navigate)
+    return () => window.removeEventListener('keydown', navigate)
+  }, [index])
+
+  function onScroll(event) {
+    const { scrollLeft, clientWidth } = event.currentTarget
+    if (clientWidth) setIndex(Math.max(0, Math.min(media.length - 1, Math.round(-scrollLeft / clientWidth))))
+  }
+
+  return <section className="gallery" aria-labelledby="dialog-title">
+    <div className="gallery-header">
+      <a href={url(current)} download={current.filename} target="_blank" rel="noreferrer" className="icon-button" aria-label="تحميل الملف" title="تحميل الملف"><ArrowDownToLine size={20} /></a>
+      <h2 id="dialog-title">ألبوم الطلعة <span aria-live="polite">{number(index + 1)} من {number(media.length)}</span></h2>
+    </div>
+    <div className="gallery-track" ref={track} onScroll={onScroll}>
+      {media.map((file, i) => <div key={file.id} className="gallery-slide" inert={i !== index}>
+        {Math.abs(i - index) <= 1 && <MediaPreview file={file} src={url(file)} active={i === index} />}
+      </div>)}
+    </div>
+    {media.length > 1 && <div className="gallery-nav">
+      <button type="button" className="icon-button" aria-label="السابق" disabled={index === 0} onClick={() => goTo(index - 1)}><ChevronRight /></button>
+      <div className="gallery-strip" ref={strip}>{media.map((file, i) => {
+        const video = file.mime.startsWith('video/')
+        return <button type="button" key={file.id} aria-pressed={i === index} aria-label={`${video ? 'مقطع' : 'صورة'} ${number(i + 1)}`} onClick={() => goTo(i, 'instant')}>
+          {video ? <Play size={17} /> : <img src={url(file)} alt="" loading="lazy" />}
+        </button>
+      })}</div>
+      <button type="button" className="icon-button" aria-label="التالي" disabled={index === media.length - 1} onClick={() => goTo(index + 1)}><ChevronLeft /></button>
     </div>}
-    {details.media.length > 1 && <div className="file-switcher">{details.media.map((file, index) => <button key={file.id} type="button" className="button outline" aria-pressed={file.id === selection} onClick={() => { setSelection(file.id); setFailed(null) }}>
-      {file.mime.startsWith('video/') ? 'مقطع' : 'صورة'} {number(index + 1)}
-    </button>)}</div>}
   </section>
 }
 
 export function DialogContent({ dialog, details, summary, submit, open, done }) {
   const outing = details?.outing.token
   const { kind, value, item, assignment, payload } = dialog
+  if (details?.outing.past && ['attendance', 'addGuest', 'removeGuest'].includes(kind)) {
+    return <Attendees details={details} open={open} />
+  }
   switch (kind) {
     case 'outing': return <OutingForm value={value} summary={summary} submit={submit} />
     case 'login': return <Form title="دخول المنظّم" button="دخول" action={(fields) => submit('login', { key: fields.get('key') }, 'تم فتح الإدارة')}>
       <label>مفتاح الإدارة<input type="password" name="key" autoComplete="current-password" required /></label>
     </Form>
     case 'attendance': return <AttendanceForm value={value} outing={outing} submit={submit} />
-    case 'attendees': return <Attendees details={details} />
+    case 'addGuest': return <Form title="إضافة ضيف" button="إضافة ضيف" action={(fields) => submit('addGuest', { outing, name: fields.get('name') }, 'تمت إضافة الضيف للحضور')}>
+      <label>اسم الضيف<input name="name" maxLength="60" autoComplete="off" required /></label>
+      <p className="form-description">ينضاف الضيف مباشرة لقائمة الحضور بدون ما يحتاج يؤكّد بنفسه.</p>
+    </Form>
+    case 'removeGuest': return <Form danger title="حذف الضيف" button="حذف الضيف" action={() => submit('removeGuest', { outing, id: value.guest_id }, 'تم حذف الضيف')}>
+      <p className="form-description">تبي تحذف «{value.name}» من قائمة الحضور؟</p>
+    </Form>
+    case 'attendees': return <Attendees details={details} open={open} />
     case 'item': return <ItemForm item={item} itemKind={dialog.itemKind} outing={outing} submit={submit} />
-    case 'itemMenu': return <ItemMenu item={item} open={open} />
+    case 'itemMenu': return <ItemMenu item={item} open={open} admin={details.admin} />
     case 'claim':
     case 'managedClaim': return <ClaimForm item={item} assignment={assignment} outing={outing} managed={kind === 'managedClaim'} attendance={details.attendance} submit={submit} open={open} />
     case 'removeClaim': return <Form danger title="إلغاء التكفّل" button="تأكيد الإلغاء" action={() => submit('assignment', { ...payload, quantity: 0 }, 'تم إلغاء التكفّل')}>

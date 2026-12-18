@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Archive, ArrowLeft, CalendarDays, Check, ChevronDown, ClipboardList, Clock3, Ellipsis, ExternalLink, House, ImagePlus,
-  Images, KeyRound, MapPin, Pencil, Play, Plus, Share2, TentTree, Trash2, UsersRound, X,
+  Images, KeyRound, LockKeyhole, MapPin, Pencil, Play, Plus, Share2, TentTree, Trash2, UserRoundPlus, UsersRound, X,
 } from 'lucide-react'
 import { api, assigned, dateLabel, fileUrl, itemPriorities, number, outingPath, timeLabel } from './client.js'
 import { Dialog, DialogContent } from './Dialogs.jsx'
@@ -58,7 +58,7 @@ function OutingHeader({ details, open, share }) {
   )
 }
 
-function ItemRow({ item, admin, open }) {
+function ItemRow({ item, open }) {
   const remaining = item.quantity - assigned(item)
   const full = remaining === 0
   const priority = itemPriorities[item.priority]
@@ -85,7 +85,7 @@ function ItemRow({ item, admin, open }) {
       <div className="item-actions">
         {full ? <span className="item-complete"><Check size={15} aria-hidden="true" /> مكتمل</span> :
           <button type="button" className="button claim" onClick={() => open({ kind: 'claim', item })}>أتكفّل</button>}
-        {admin && <button type="button" className="item-menu" aria-label={`إدارة ${item.title}`} title={`إدارة ${item.title}`} onClick={() => open({ kind: 'itemMenu', item })}><Ellipsis size={19} /></button>}
+        <button type="button" className="item-menu" aria-label={`إدارة ${item.title}`} title={`إدارة ${item.title}`} onClick={() => open({ kind: 'itemMenu', item })}><Ellipsis size={19} /></button>
       </div>
     </li>
   )
@@ -93,7 +93,7 @@ function ItemRow({ item, admin, open }) {
 
 function Checklist({ details, open }) {
   const [filter, setFilter] = useState('remaining')
-  const { items, admin } = details
+  const { items } = details
   const completed = items.filter((item) => assigned(item) === item.quantity)
   const filters = [
     { id: 'remaining', label: 'المتبقي', results: items.filter((item) => assigned(item) < item.quantity), empty: 'كل الأغراض مكتملة.' },
@@ -121,7 +121,7 @@ function Checklist({ details, open }) {
         if (!rows.length) return null
         return <section className="item-section" key={id}>
           <h3>{label}</h3>
-          <ul className="item-list">{rows.map((item) => <ItemRow key={item.id} item={item} admin={admin} open={open} />)}</ul>
+          <ul className="item-list">{rows.map((item) => <ItemRow key={item.id} item={item} open={open} />)}</ul>
         </section>
       })}
       {!visible.length && <p className="empty-inline">{items.length ? empty : 'القائمة فاضية حاليًا.'}</p>}
@@ -141,9 +141,14 @@ function AttendanceCard({ details, open }) {
         <span className="avatars" aria-hidden="true">{coming.slice(0, 4).map((entry, index) => <span className={`avatar color-${index}`} key={index}>{entry.name.slice(0, 1)}</span>)}</span>
         <ArrowLeft className="attendance-arrow" size={16} />
       </button>
-      <button className="button primary attendance-button" type="button" onClick={() => open({ kind: 'attendance', value: mine })}>
-        {mine ? <Pencil size={16} /> : <Check size={18} />} {mine ? (mine.status === 'yes' ? 'بحضر · تعديل الرد' : 'ما أقدر · تعديل الرد') : 'تأكيد الحضور'}
-      </button>
+      <div className="attendance-actions">
+        {details.outing.past ? <p className="attendance-closed"><LockKeyhole size={15} /> أُغلق تسجيل الحضور</p> : <>
+          <button className="button primary" type="button" onClick={() => open({ kind: 'attendance', value: mine })}>
+            {mine ? <Pencil size={16} /> : <Check size={18} />} {mine ? (mine.status === 'yes' ? 'بحضر · تعديل الرد' : 'ما أقدر · تعديل الرد') : 'تأكيد الحضور'}
+          </button>
+          <button className="button outline" type="button" onClick={() => open({ kind: 'addGuest' })}><UserRoundPlus size={16} /> إضافة ضيف</button>
+        </>}
+      </div>
     </section>
   )
 }
@@ -157,7 +162,8 @@ function AlbumCard({ details, open }) {
         const src = fileUrl(outing.token, file.id)
         return <button type="button" key={file.id} onClick={() => open({ kind: 'gallery', selected: file.id })} aria-label={file.filename}>
           {file.mime.startsWith('video/') ? <>
-            <video src={`${src}#t=0.1`} preload="metadata" muted playsInline aria-hidden="true" />
+            <video src={src} preload="metadata" muted playsInline aria-hidden="true"
+              onLoadedMetadata={event => { event.currentTarget.currentTime = 0.1 }} />
             <span className="thumbnail-play"><Play size={17} aria-hidden="true" /></span>
           </> : <img src={src} alt="" loading="lazy" />}
         </button>

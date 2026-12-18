@@ -41,6 +41,13 @@ const schema = `
     status text NOT NULL CHECK (status IN ('yes', 'no')),
     PRIMARY KEY (outing_token, visitor)
   );
+  CREATE TABLE IF NOT EXISTS guests (
+    id text PRIMARY KEY,
+    outing_token text NOT NULL REFERENCES outings(token) ON DELETE CASCADE,
+    added_by text NOT NULL,
+    name text NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS guests_outing_idx ON guests (outing_token);
   CREATE TABLE IF NOT EXISTS media (
     id text PRIMARY KEY,
     outing_token text NOT NULL REFERENCES outings(token) ON DELETE CASCADE,
