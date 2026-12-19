@@ -102,12 +102,15 @@ async function detail(db, { owner_visitor: _owner, ...outing }, visitor, admin) 
     WHERE items.outing_token = $1 GROUP BY items.id ORDER BY items.sort_order
   `, [outing.token, visitor])
   const { rows: attendance } = await db.query(`
-    SELECT name, status, visitor = $2 AS mine, NULL AS guest_id, false AS can_remove
-    FROM attendance WHERE outing_token = $1
-    UNION ALL
-    SELECT name, 'yes', false, id, (added_by = $2 OR $3::boolean) AND NOT $4::boolean
-    FROM guests WHERE outing_token = $1
-    ORDER BY name, guest_id
+    SELECT name, status, mine, guest_id, can_remove
+    FROM (
+      SELECT name, status, visitor = $2 AS mine, NULL AS guest_id, false AS can_remove, responded_at
+      FROM attendance WHERE outing_token = $1
+      UNION ALL
+      SELECT name, 'yes', false, id, (added_by = $2 OR $3::boolean) AND NOT $4::boolean, added_at
+      FROM guests WHERE outing_token = $1
+    ) AS responses
+    ORDER BY responded_at ASC NULLS FIRST, name, guest_id
   `, [outing.token, visitor, admin, outing.past])
   const { rows: media } = await db.query('SELECT id, filename, mime FROM media WHERE outing_token = $1 AND ready ORDER BY created_at DESC', [outing.token])
   return { outing, items, media, attendance, admin }
@@ -349,7 +352,9 @@ export function createApp({ db, local = false, legacyKey = local ? 'local-demo' 
           const name = string(data.name, 60)
           const status = oneOf(data.status, ['yes', 'no'])
           await database.query(`INSERT INTO attendance (outing_token, visitor, name, status) VALUES ($1,$2,$3,$4)
-            ON CONFLICT (outing_token, visitor) DO UPDATE SET name = excluded.name, status = excluded.status`, [outing.token, visitor, name, status])
+            ON CONFLICT (outing_token, visitor) DO UPDATE SET name = excluded.name, status = excluded.status,
+              responded_at = CASE WHEN attendance.status <> excluded.status THEN excluded.responded_at
+                                  ELSE attendance.responded_at END`, [outing.token, visitor, name, status])
           break
         }
         case 'addGuest':

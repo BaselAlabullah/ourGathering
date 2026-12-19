@@ -97,6 +97,23 @@ test('guests count immediately and stay independent from personal responses', as
   assert.equal(result.attendance[0].name, 'خالد')
 })
 
+test('attendance follows confirmation time across guests, name edits and renewed confirmations', async () => {
+  const { token: outing } = await request(organizer, 'saveOuting', outingFields)
+  await request(guest, 'attendance', { outing, name: 'Zed', status: 'yes' })
+  await request(organizer, 'addGuest', { outing, name: 'Sam' })
+  // Space out the timestamps independently of the test machine's clock resolution.
+  await db.query("UPDATE attendance SET responded_at = now() - interval '2 hours' WHERE outing_token = $1", [outing])
+  await db.query("UPDATE guests SET added_at = now() - interval '1 hour' WHERE outing_token = $1", [outing])
+  await request(organizer, 'attendance', { outing, name: 'Ali', status: 'yes' })
+  const renamed = await request(guest, 'attendance', { outing, name: 'Zaid', status: 'yes' })
+  assert.deepEqual(renamed.attendance.map(entry => entry.name), ['Zaid', 'Sam', 'Ali'])
+
+  await request(guest, 'attendance', { outing, name: 'Zaid', status: 'no' })
+  await request(guest, 'attendance', { outing, name: 'Zaid', status: 'yes' })
+  const refreshed = await request(organizer, 'outing', { outing })
+  assert.deepEqual(refreshed.attendance.map(entry => entry.name), ['Sam', 'Ali', 'Zaid'])
+})
+
 test('personal and guest attendance lock at midnight in Riyadh while the sheet stays visible', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-18T20:59:59Z') })
   const { token: outing } = await request(organizer, 'saveOuting', { ...outingFields, date: '2026-12-18' })

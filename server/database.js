@@ -47,6 +47,11 @@ const schema = `
     added_by text NOT NULL,
     name text NOT NULL
   );
+  -- Leave earlier responses undated and timestamp only new entries.
+  ALTER TABLE attendance ADD COLUMN IF NOT EXISTS responded_at timestamptz;
+  ALTER TABLE attendance ALTER COLUMN responded_at SET DEFAULT now();
+  ALTER TABLE guests ADD COLUMN IF NOT EXISTS added_at timestamptz;
+  ALTER TABLE guests ALTER COLUMN added_at SET DEFAULT now();
   CREATE INDEX IF NOT EXISTS guests_outing_idx ON guests (outing_token);
   CREATE TABLE IF NOT EXISTS media (
     id text PRIMARY KEY,
