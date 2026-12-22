@@ -320,7 +320,7 @@ export default function App() {
   }
 
   async function share(relative, title) {
-    const link = decodeURI(new URL(relative, window.location.origin).href)
+    const link = new URL(relative, window.location.origin).href
     try {
       await navigator.clipboard.writeText(link)
       toast('تم نسخ الرابط')

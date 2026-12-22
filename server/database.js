@@ -17,6 +17,7 @@ const schema = `
     slug text PRIMARY KEY,
     outing_token text UNIQUE REFERENCES outings(token) ON DELETE SET NULL
   );
+  ALTER TABLE outing_slugs ADD COLUMN IF NOT EXISTS legacy_slug text UNIQUE;
   CREATE TABLE IF NOT EXISTS items (
     id text PRIMARY KEY,
     outing_token text NOT NULL REFERENCES outings(token) ON DELETE CASCADE,
@@ -79,17 +80,20 @@ const schema = `
 
 export const token = () => randomBytes(24).toString('hex')
 
-export async function reserveOutingSlug(tx, outingToken, title, date) {
+export async function reserveOutingSlug(tx, { token, title = '', date, legacySlug }) {
   const words = title.normalize('NFKC').toLowerCase().replace(/\p{M}+/gu, '')
     .replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
-  const shortTitle = Array.from(words).slice(0, 60).join('').replace(/-$/, '') || 'طلعة'
-  const base = `${date}-${shortTitle}`
-  let slug = base
+  const shortTitle = /^[a-z0-9-]+$/.test(words) ? words.slice(0, 60).replace(/-$/, '') : ''
+  const base = shortTitle ? `${date}-${shortTitle}` : date
+  let slug = shortTitle ? base : `${base}-1`
   let suffix = 2
 
   while (true) {
-    const { rows } = await tx.query(`INSERT INTO outing_slugs (slug, outing_token) VALUES ($1, $2)
-      ON CONFLICT (slug) DO NOTHING RETURNING slug`, [slug, outingToken])
+    const { rows } = legacySlug
+      ? await tx.query(`UPDATE outing_slugs SET legacy_slug = slug, slug = $1
+          WHERE slug = $2 AND NOT EXISTS (SELECT 1 FROM outing_slugs WHERE slug = $1) RETURNING slug`, [slug, legacySlug])
+      : await tx.query(`INSERT INTO outing_slugs (slug, outing_token) VALUES ($1, $2)
+          ON CONFLICT (slug) DO NOTHING RETURNING slug`, [slug, token])
     if (rows.length) return slug
     slug = `${base}-${suffix++}`
   }
@@ -132,9 +136,13 @@ export async function initialize(db, shared = false) {
     if (shared) await tx.query('SELECT pg_advisory_xact_lock(561275031)')
     if (shared) await tx.query(schema)
     else await tx.exec(schema)
+    // Keep the original date and full link, even if the outing has since been rescheduled.
+    const { rows: legacy } = await tx.query(`SELECT slug FROM outing_slugs
+      WHERE slug COLLATE "C" ~ '[^a-z0-9-]' AND legacy_slug IS NULL ORDER BY slug`)
+    for (const { slug } of legacy) await reserveOutingSlug(tx, { date: slug.slice(0, 10), legacySlug: slug })
     const { rows } = await tx.query(`SELECT o.token, o.title, o.date::text AS date FROM outings o
       LEFT JOIN outing_slugs s ON s.outing_token = o.token WHERE s.slug IS NULL ORDER BY o.created_at, o.token`)
-    for (const outing of rows) await reserveOutingSlug(tx, outing.token, outing.title, outing.date)
+    for (const outing of rows) await reserveOutingSlug(tx, outing)
   })
   return db
 }
@@ -165,7 +173,7 @@ export async function seedDemo(db) {
     for (const outing of outings) {
       await tx.query('INSERT INTO outings (token, title, date, time, location, notes) VALUES ($1, $2, $3, $4, $5, $6)', outing)
       const [outingToken, title, date] = outing
-      await reserveOutingSlug(tx, outingToken, title, date)
+      await reserveOutingSlug(tx, { token: outingToken, title, date })
     }
     for (const [title, kind, quantity, assignments] of list) {
       const item = randomUUID()

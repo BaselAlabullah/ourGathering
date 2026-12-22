@@ -69,9 +69,17 @@ const outingsWithSlug = 'outings LEFT JOIN outing_slugs ON outing_slugs.outing_t
 const defaultSupplies = ['ماي شرب', 'ماي غسيل وصابون', 'شاي', 'قهوة', 'حلا', 'اغراض الطبخ']
 
 async function findOuting(db, reference, allowSlug = false) {
-  const column = tokenPattern.test(reference) ? 'outings.token' : allowSlug && slugPattern.test(reference) ? 'outing_slugs.slug' : null
-  if (!column) throw missing()
-  const { rows: [outing] } = await db.query(`SELECT ${outingFields}, map_url, owner_visitor FROM ${outingsWithSlug} WHERE ${column} = $1`, [reference])
+  let match
+  if (tokenPattern.test(reference)) match = 'outings.token = $1'
+  else if (allowSlug && slugPattern.test(reference)) match = 'outing_slugs.slug = $1 OR outing_slugs.legacy_slug = $1'
+  else if (allowSlug && /^\d{4}-\d{2}-\d{2}-?$/.test(reference)) {
+    // WhatsApp sometimes linked only the date. Never guess between old links, even deleted ones.
+    const { rows } = await db.query('SELECT outing_token FROM outing_slugs WHERE legacy_slug LIKE $1 LIMIT 2',
+      [reference.slice(0, 10) + '-%'])
+    if (rows.length !== 1 || !rows[0].outing_token) throw missing()
+    return findOuting(db, rows[0].outing_token)
+  } else throw missing()
+  const { rows: [outing] } = await db.query(`SELECT ${outingFields}, map_url, owner_visitor FROM ${outingsWithSlug} WHERE ${match}`, [reference])
   if (!outing) throw missing()
   return { ...outing, past: outing.date < day() }
 }
@@ -102,14 +110,11 @@ async function detail(db, { owner_visitor: _owner, ...outing }, visitor, admin) 
     WHERE items.outing_token = $1 GROUP BY items.id ORDER BY items.sort_order
   `, [outing.token, visitor])
   const { rows: attendance } = await db.query(`
-    SELECT name, status, mine, guest_id, can_remove
-    FROM (
-      SELECT name, status, visitor = $2 AS mine, NULL AS guest_id, false AS can_remove, responded_at
-      FROM attendance WHERE outing_token = $1
-      UNION ALL
-      SELECT name, 'yes', false, id, (added_by = $2 OR $3::boolean) AND NOT $4::boolean, added_at
-      FROM guests WHERE outing_token = $1
-    ) AS responses
+    SELECT name, status, visitor = $2 AS mine, NULL AS guest_id, false AS can_remove, responded_at
+    FROM attendance WHERE outing_token = $1
+    UNION ALL
+    SELECT name, 'yes', false, id, (added_by = $2 OR $3::boolean) AND NOT $4::boolean, added_at
+    FROM guests WHERE outing_token = $1
     ORDER BY responded_at ASC NULLS FIRST, name, guest_id
   `, [outing.token, visitor, admin, outing.past])
   const { rows: media } = await db.query('SELECT id, filename, mime FROM media WHERE outing_token = $1 AND ready ORDER BY created_at DESC', [outing.token])
@@ -150,7 +155,7 @@ async function saveOuting(db, data, { visitor, admin }) {
       )
       ORDER BY supply.position
     `, [outingToken, defaultSupplies])
-    return reserveOutingSlug(tx, outingToken, title, date)
+    return reserveOutingSlug(tx, { token: outingToken, title, date })
   })
   return { token: outingToken, slug }
 }

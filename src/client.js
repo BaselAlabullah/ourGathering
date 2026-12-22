@@ -9,8 +9,18 @@ export function timeLabel(value) {
   return new Intl.DateTimeFormat('ar-SA', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(new Date(`2000-01-01T${value}:00Z`))
 }
 
+const responseTime = new Intl.DateTimeFormat('ar-SA', {
+  calendar: 'gregory', timeZone: 'Asia/Riyadh', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
+})
+
+export function responseTimeLabel(value) {
+  return responseTime.format(new Date(value))
+}
+
 export function outingPath({ slug, token }) {
-  return `/outing/${encodeURIComponent(slug || token)}`
+  // Older API responses may still contain a title that chat apps truncate.
+  const reference = slug && /^[a-z0-9-]+$/.test(slug) ? slug : token
+  return `/outing/${encodeURIComponent(reference)}`
 }
 
 export function fileUrl(outing, id) {

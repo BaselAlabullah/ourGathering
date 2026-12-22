@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, ImagePlus, Pencil, Play, Plus, Trash2, UserRound, UserRoundPlus, X } from 'lucide-react'
-import { assigned, dateLabel, fileUrl, itemPriorities, number, upload } from './client.js'
+import { assigned, dateLabel, fileUrl, itemPriorities, number, responseTimeLabel, upload } from './client.js'
 
 export function Dialog({ children, close }) {
   const ref = useRef(null)
@@ -162,6 +162,20 @@ function ItemMenu({ item, open, admin }) {
   </section>
 }
 
+function ResponseList({ entries, open }) {
+  return <ul className="name-list">{entries.map((entry, index) => <li key={entry.guest_id || index}>
+    <UserRound size={16} />
+    <div className="response-details">
+      <span><bdi>{entry.name}</bdi> {entry.guest_id && <span className="guest-label">ضيف</span>}</span>
+      {entry.responded_at
+        ? <time dateTime={entry.responded_at}>{responseTimeLabel(entry.responded_at)}</time>
+        : <small>الوقت غير مسجّل</small>}
+    </div>
+    {entry.can_remove && <button type="button" className="button text-button destructive"
+      aria-label={`حذف الضيف ${entry.name}`} onClick={() => open({ kind: 'removeGuest', value: entry })}><Trash2 size={16} /></button>}
+  </li>)}</ul>
+}
+
 function Attendees({ details, open }) {
   const coming = details.attendance.filter((entry) => entry.status === 'yes')
   const absent = details.attendance.filter((entry) => entry.status === 'no')
@@ -169,16 +183,12 @@ function Attendees({ details, open }) {
     <h2 id="dialog-title">الحضور</h2>
     {details.outing.past ? <p className="form-description">انتهت الطلعة وأُغلق تسجيل الحضور.</p> :
       <button type="button" className="button outline" onClick={() => open({ kind: 'addGuest' })}><UserRoundPlus size={16} /> إضافة ضيف</button>}
+    {details.attendance.length > 0 && <p className="form-description">حسب وقت الرد أو إضافة الضيف بتوقيت الرياض</p>}
     <h3>أكدوا الحضور <span>{number(coming.length)}</span></h3>
-    {coming.length ? <ul className="name-list">{coming.map((entry, index) => <li key={entry.guest_id || index}>
-      <UserRound size={16} /> <bdi>{entry.name}</bdi>
-      {entry.guest_id && <span className="guest-label">ضيف</span>}
-      {!details.outing.past && entry.can_remove && <button type="button" className="button text-button destructive list-tail"
-        aria-label={`حذف الضيف ${entry.name}`} onClick={() => open({ kind: 'removeGuest', value: entry })}><Trash2 size={16} /></button>}
-    </li>)}</ul> : <p className="form-description">ما أحد أكّد حضوره إلى الآن.</p>}
-    {absent.length > 0 && <><h3>اعتذروا <span>{number(absent.length)}</span></h3><ul className="name-list">
-      {absent.map((entry, index) => <li key={index}><UserRound size={16} /> {entry.name}</li>)}
-    </ul></>}
+    {coming.length ? <ResponseList entries={coming} open={open} /> : <p className="form-description">ما أحد أكّد حضوره إلى الآن.</p>}
+    {absent.length > 0 && <><h3>اعتذروا <span>{number(absent.length)}</span></h3>
+      <ResponseList entries={absent} open={open} />
+    </>}
   </section>
 }
 
